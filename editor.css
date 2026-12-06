@@ -1,5 +1,5 @@
 /*
- * YAML Notes editor. Minimal Material Design 3.
+ * Sympl editor. Minimal Material Design 3.
  * Every value comes from tokens.css; this file only maps roles to parts.
  */
 
@@ -539,10 +539,12 @@ button {
   color: var(--md-sys-color-error);
 }
 
-.vault-reconnect {
-  align-self: flex-start;
-  min-height: var(--md-sys-size-control-small);
-  margin: 0 0 var(--space-1) var(--space-2);
+/* 右下のランプ。押せない表示だけの部品（詳しくは左サイドバーの状態から開く） */
+.save-status {
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-8);
+  height: var(--space-8);
 }
 
 .version {
@@ -703,7 +705,6 @@ button {
 }
 
 .tab-search .icon-btn,
-.save-status,
 .save-export {
   width: var(--space-8);
   height: var(--space-8);
@@ -937,7 +938,7 @@ button {
 
 .open-in-tab[hidden],
 .save-export[hidden],
-.vault-reconnect[hidden] {
+.dialog-actions > [hidden] {
   display: none;
 }
 
@@ -962,6 +963,13 @@ button {
 [data-save="saving"] > .save-indicator {
   background: var(--md-sys-color-secondary);
   animation: pulse var(--md-sys-motion-duration-long2) var(--md-sys-motion-easing-standard) infinite alternate;
+}
+
+/* 未同期（フォルダに書けず、ブラウザに控えた）: 赤の中抜きの丸 */
+[data-save="unsynced"] > .save-indicator {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--nt-color-status-error);
+  animation: none;
 }
 
 [data-save="error"] > .save-indicator {

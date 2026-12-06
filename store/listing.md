@@ -33,10 +33,10 @@ Sympl は、ノートを YAML で書くための Chrome 拡張です。ツール
 ・入力が止まって 10 秒後に自動保存
 
 ■ 保存先
-ノートはこのブラウザの中に保存されます。外部のサーバーには送りません。sympl-mcp を入れると、左下の「保存先」から iCloud Drive・ドキュメント・その他のフォルダを選べます（iCloud Drive を選ぶと、ほかの Mac や iPhone の「ファイル」から読めます）。
+ノートはこのブラウザの中に保存されます。外部のサーバーには送りません。sympl-host を入れると、保存先に iCloud Drive・ドキュメント・その他のフォルダを選べます（iCloud Drive を選ぶと、ほかの Mac や iPhone の「ファイル」から読めます）。
 
 ■ AI との連携（任意）
-無料の sympl-mcp（https://github.com/lactam6/sympl-mcp）を入れると、ノートを PC のフォルダに YAML ファイルとして保存し、Claude Code などの AI から MCP で読み書きできます（macOS / Linux）。
+無料の sympl-host（https://github.com/lactam6/sympl-host）を入れると、ノートを PC のフォルダに YAML ファイルとして保存し、Claude Code などの AI から MCP で読み書きできます（macOS / Linux）。
 
 ソースコード: https://github.com/lactam6/sympl
 ```
@@ -57,7 +57,7 @@ YAML 形式でノートを書いて保存するためのエディタです。ツ
 | `unlimitedStorage` | ノートに貼り付けた画像や長いノートが、通常の保存容量の上限で失われないようにするために使います。 |
 | `sidePanel` | ツールバーのアイコンを押したときに、ノートをブラウザのサイドパネルに表示するために使います。 |
 | `contextMenus` | アイコンを右クリックしたときのメニューに「タブで開く」を出すために使います。 |
-| `nativeMessaging` | ユーザーが任意で sympl-mcp を PC に入れた場合にだけ、その PC 上のプログラムと通信し、ノートを PC のフォルダ（Vault）に保存するために使います。外部のサーバーとは通信しません。 |
+| `nativeMessaging` | ユーザーが任意で sympl-host を PC に入れた場合にだけ、その PC 上のプログラムと通信し、ノートを PC のフォルダ（Vault）に保存するために使います。外部のサーバーとは通信しません。 |
 
 ### リモートコード
 

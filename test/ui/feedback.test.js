@@ -11,8 +11,8 @@ test("describeError returns the agreed copy for every code", () => {
     STORAGE_READ: ["保存データを読み込めませんでした", ["reload"]],
     STORAGE_WRITE: ["保存できませんでした", ["retry", "export"]],
     STORAGE_QUOTA: ["保存容量が足りません", ["export", "retry"]],
-    HOST_UNAVAILABLE: ["Vault に接続できません", ["reconnect"]],
-    HOST_TIMEOUT: ["Vault の応答がありません", ["reconnect", "retry"]],
+    HOST_UNAVAILABLE: ["フォルダに接続できません", ["reconnect"]],
+    HOST_TIMEOUT: ["フォルダの応答がありません", ["reconnect", "retry"]],
     RENDER: ["この部分を表示できませんでした", ["retry"]],
     PROTOCOL: ["問題が発生しました", ["reload"]],
   };

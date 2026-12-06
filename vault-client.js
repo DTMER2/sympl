@@ -1,4 +1,4 @@
-/* Chrome Native Messaging client for the YAML Notes vault.
+/* Chrome Native Messaging client for the Sympl vault.
  * 失敗はすべて AppError（HOST_UNAVAILABLE / HOST_TIMEOUT / PROTOCOL）で返す。 */
 "use strict";
 
@@ -294,7 +294,7 @@
     const result = await request("load", {}, 20000);
     if (!result?.ok) {
       markUnavailable();
-      throw responseError(result, "Vault を読み込めません");
+      throw responseError(result, "フォルダのノートを読み込めません");
     }
     available = true;
     root = result.data?.root || root;
@@ -310,7 +310,7 @@
     );
     if (!result?.ok) {
       markUnavailable();
-      throw responseError(result, "Vault に保存できません");
+      throw responseError(result, "フォルダに保存できません");
     }
     available = true;
     ensureWatch();
@@ -320,7 +320,7 @@
   async function importState(state) {
     const result = await request("import", { state }, 30000);
     if (!result?.ok) {
-      throw responseError(result, "Vault に取り込めません");
+      throw responseError(result, "フォルダに取り込めません");
     }
     available = true;
     return result.data;
@@ -445,7 +445,7 @@
 
   function disconnect() {
     if (!port && pending.size === 0) return;
-    dropPort("Vault との接続を閉じました");
+    dropPort("フォルダとの接続を閉じました");
     emitStatus();
   }
 

@@ -249,19 +249,19 @@ test("setLocation() sends the location and adopts the new root", async (t) => {
   captureReports(t);
   const { client, ports } = loadClient(t);
 
-  const pending = client.setLocation({ base: "icloud", rootName: "YAML Notes" });
+  const pending = client.setLocation({ base: "icloud", rootName: "Sympl" });
   const request = ports[0].sent.at(-1);
   assert.equal(request.op, "setLocation");
   assert.equal(request.base, "icloud");
-  assert.equal(request.rootName, "YAML Notes");
+  assert.equal(request.rootName, "Sympl");
   ports[0].emit({
     id: request.id,
     ok: true,
     data: {
       base: "icloud",
-      rootName: "YAML Notes",
-      path: "/iCloud/YAML Notes",
-      root: "/iCloud/YAML Notes",
+      rootName: "Sympl",
+      path: "/iCloud/Sympl",
+      root: "/iCloud/Sympl",
       iCloudAvailable: true,
       envOverride: false,
     },
@@ -269,8 +269,8 @@ test("setLocation() sends the location and adopts the new root", async (t) => {
 
   const result = await pending;
   assert.equal(result.ok, true);
-  assert.equal(result.value.root, "/iCloud/YAML Notes");
-  assert.equal(client.getRoot(), "/iCloud/YAML Notes");
+  assert.equal(result.value.root, "/iCloud/Sympl");
+  assert.equal(client.getRoot(), "/iCloud/Sympl");
   assert.equal(ports[0].sent.at(-1).op, "watch");
 });
 

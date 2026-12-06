@@ -42,7 +42,6 @@
     lockDialog: $("lock-dialog"),
     lockReload: $("lock-reload"),
     openHelp: $("open-help"),
-    openLocation: $("open-location"),
     docLayout: $("doc-layout"),
     noDoc: $("no-doc"),
     noDocTitle: $("no-doc-title"),
@@ -73,7 +72,7 @@
     saveAnnouncement: $("save-announcement"),
     saveDetails: $("save-details"),
     saveDetailsState: $("save-details-state"),
-    saveDetailsSync: $("save-details-sync"),
+    saveDetailsChange: $("save-details-change"),
     saveDetailsLocation: $("save-details-location"),
     saveDetailsError: $("save-details-error"),
     tabs: $("tabs"),
@@ -179,6 +178,13 @@
   let vaultHashes = {};
   let vaultDocIds = [];
   let vaultImported = false;
+  // 起動時にフォルダへつながったか（つながらなくても、使ったことがあれば控えを開く）
+  let vaultReachableAtStart = false;
+  // フォルダに書けなかった変更が、ブラウザの控えにだけある（lib/vault-sync.js）
+  let vaultDirty = false;
+  let vaultRetryTimer = null;
+  let vaultRetryAttempt = 0;
+  let mirrorQueue = Promise.resolve();
   let applyingRemote = false;
   let remotePending = false;
   let vaultLoadInProgress = false;
@@ -204,7 +210,8 @@
   /* ---------- Error surface ---------- */
 
   // 設定と画像の失敗はノートの保存とは別なので、スナックバーには出さない
-  const QUIET_BOUNDARIES = ["editor.prefs", "editor.images"];
+  // ブラウザの控え（editor.mirror）は、フォルダへの保存が済んでいれば欠けても失うものがない
+  const QUIET_BOUNDARIES = ["editor.prefs", "editor.images", "editor.mirror"];
 
   // describeError の action を実際の操作に結ぶ
   function runErrorAction(actionId) {
@@ -249,26 +256,74 @@
     showSnackbar(`「${tab.title}」を書き出しました。`);
   }
 
-  async function reconnectVault() {
-    if (!vaultClient) return;
+  // quiet: 自動の再試行。失敗しても知らせず、次の再試行を予約する
+  async function reconnectVault({ quiet = false } = {}) {
+    if (!vaultClient || readOnlyMode) return;
+    clearTimeout(vaultRetryTimer);
+    vaultRetryTimer = null;
     els.vaultReconnect.disabled = true;
     try {
       const result = await vaultClient.reconnect();
       if (!result.ok) {
-        NT.reportError(result.error, { boundary: "editor.vault", level: "warn" });
+        NT.reportError(result.error, { boundary: "editor.vault", level: quiet ? "debug" : "warn" });
         updateVaultStatus("error");
+        scheduleVaultRetry();
         return;
       }
       vaultRoot = result.value?.root || vaultRoot;
       vaultMode = true;
+      vaultRetryAttempt = 0;
       updateVaultStatus("vault");
-      showSnackbar("Vault に再接続しました。");
-      if (lastSaveError !== null || revision !== savedRevision) {
+      if (!quiet) showSnackbar("フォルダに再接続しました。");
+      // 控えにだけある変更を、いつもの突き合わせ（競合コピー）を通して送る
+      if (vaultDirty || lastSaveError !== null || revision !== savedRevision) {
         await saveNow();
       }
+      // つながらない間に AI などがフォルダに足したものを読み込む
+      if (!vaultDirty && revision === savedRevision) await reloadFromVault();
     } finally {
       els.vaultReconnect.disabled = false;
     }
+  }
+
+  function scheduleVaultRetry() {
+    if (vaultRetryTimer || !vaultMode || readOnlyMode) return;
+    const delay = NT.vaultSync.retryDelay(vaultRetryAttempt);
+    vaultRetryAttempt += 1;
+    vaultRetryTimer = setTimeout(() => {
+      vaultRetryTimer = null;
+      runInBackground(reconnectVault({ quiet: true }), "editor.vault");
+    }, delay);
+  }
+
+  // 画面に戻ったときやネットにつながり直したときは、待たずに試す
+  function retryVaultNow() {
+    if (!vaultMode || readOnlyMode || !vaultRetryTimer) return;
+    runInBackground(reconnectVault({ quiet: true }), "editor.vault");
+  }
+
+  // ノートと、フォルダとの突き合わせの基準をブラウザに写す。unsynced: フォルダに
+  // 書けなかった変更を控える。書く順番が入れ替わらないよう 1 本の列で書く
+  function mirrorToBrowser(unsynced) {
+    if (!vaultMode || readOnlyMode) return Promise.resolve();
+    const snapshot = JSON.parse(JSON.stringify(state));
+    const record = {
+      root: vaultRoot,
+      hashes: { ...vaultHashes },
+      docIds: [...vaultDocIds],
+      unsynced,
+    };
+    const run = mirrorQueue.then(async () => {
+      const saved = await notesStore.save(snapshot);
+      if (!saved.ok) throw saved.error;
+      const written = await NT.vaultSync.writeRecord(NT.storage, record);
+      if (!written.ok) throw written.error;
+    });
+    // 失敗は呼び出し側が報告する。列は止めず、次の書き込みへ進める
+    mirrorQueue = run.catch((error) =>
+      NT.reportError(error, { boundary: "editor.mirror", level: "debug" })
+    );
+    return run;
   }
 
   function now() {
@@ -385,73 +440,81 @@
   async function loadState() {
     if (!vaultClient) return loadChromeState();
 
+    // ブラウザの控えは毎回読む。notesStore はここで読んだ内容を基準に差分を書く
+    const mirror = await loadChromeState();
+    const recordRead = await NT.vaultSync.readRecord(NT.storage);
+    if (!recordRead.ok) {
+      NT.reportError(recordRead.error, { boundary: "editor.vault", level: "warn" });
+    }
+    const record = recordRead.ok ? recordRead.value : null;
+
+    let vault = null;
     try {
       const hello = await vaultClient.init();
-      if (!hello?.ok) {
-        // Vault は任意の機能。使えないのは異常ではないので報告しない
-        console.info(
-          "Sympl: Vault is not available",
-          hello?.error?.message || ""
-        );
-        return loadChromeState();
+      if (hello?.ok) {
+        const loaded = await vaultClient.load();
+        vault = {
+          state: normalizeState(loaded?.state),
+          hashes: loaded?.hashes || {},
+          docIds: loaded?.baseDocIds || [],
+          root: hello.root || "",
+        };
+      } else if (record) {
+        // 使っていたフォルダにつながらない。控えを開いて、再試行を続ける
+        NT.reportError(hello?.error, { boundary: "editor.vault", level: "warn" });
+      } else {
+        // sympl-host は任意の機能。使ったことがなければ異常ではないので報告しない
+        console.info("Sympl: Vault is not available", hello?.error?.message || "");
       }
-
-      vaultRoot = hello.root || "";
-      const loaded = await vaultClient.load();
-      let next = normalizeState(loaded?.state);
-
-      if (next.documents.length === 0) {
-        const local = await loadChromeState();
-        if (loadError !== null) {
-          // Vault は使えるので画面は開くが、ローカルのノートは取り込めていない。
-          // 下で loadError を消すので、ここで利用者に知らせる
-          showSnackbar(
-            "このブラウザに保存していたノートを読み込めなかったため、Vault には取り込んでいません。",
-            "",
-            null,
-            15000
-          );
-        }
-        if (local.documents.length > 0) {
-          const imported = await vaultClient.importState(local);
-          next = normalizeState(imported?.state);
-          vaultHashes = imported?.hashes || {};
-          vaultDocIds = imported?.baseDocIds || [];
-          vaultImported = true;
-        }
-      }
-
-      vaultMode = true;
-      loadError = null;
-      if (!vaultImported) {
-        vaultHashes = loaded?.hashes || {};
-        vaultDocIds = loaded?.baseDocIds || [];
-      }
-      return next;
     } catch (error) {
       NT.reportError(error, { boundary: "editor.vault", level: "warn" });
-      vaultMode = false;
-      return loadChromeState();
     }
+
+    const plan = NT.vaultSync.planStartup({ vault, mirror, record });
+    if (plan.use === "browser") return mirror;
+    // 控えを読めなかったのにフォルダもない: 空の控えで上書きしないよう、保存を止めたままにする
+    if (!vault && loadError !== null) return mirror;
+
+    vaultMode = true;
+    vaultReachableAtStart = Boolean(vault);
+    vaultRoot = vault?.root || record?.root || "";
+    vaultDirty = plan.dirty;
+
+    if (vault && loadError !== null && vault.state.documents.length === 0) {
+      // フォルダは使えるので画面は開くが、ブラウザのノートは移せていない。
+      // 下で loadError を消すので、ここで利用者に知らせる
+      showSnackbar(
+        "このブラウザに保存していたノートを読み込めなかったため、フォルダには移していません。",
+        "",
+        null,
+        15000
+      );
+    }
+    if (vault) loadError = null;
+
+    if (plan.use === "import") {
+      try {
+        const imported = await vaultClient.importState(mirror);
+        vaultHashes = imported?.hashes || {};
+        vaultDocIds = imported?.baseDocIds || [];
+        vaultImported = true;
+        return normalizeState(imported?.state);
+      } catch (error) {
+        NT.reportError(error, { boundary: "editor.vault", level: "warn" });
+        vaultReachableAtStart = false;
+        vaultDirty = false;
+        return mirror;
+      }
+    }
+
+    vaultHashes = plan.hashes;
+    vaultDocIds = plan.docIds;
+    return plan.use === "vault" ? vault.state : mirror;
   }
 
+  // stateName: local（ブラウザの中）/ vault（PC のフォルダ）/ error（フォルダに接続できない）
   function updateVaultStatus(stateName = vaultMode ? "vault" : "local") {
-    if (!els.vaultStatus) return;
-    const label =
-      stateName === "vault"
-        ? "Vault 同期"
-        : stateName === "error"
-          ? "Vault 接続エラー"
-          : "ローカル保存";
     els.vaultStatus.dataset.state = stateName;
-    if (els.vaultStatusText) els.vaultStatusText.textContent = label;
-    if (els.vaultReconnect) els.vaultReconnect.hidden = stateName !== "error";
-    els.vaultStatus.title =
-      stateName === "vault"
-        ? `Vault: ${vaultRoot}（押すと保存先を変更）`
-        : stateName === "error"
-          ? "Vault に接続できません。「再接続」を押すとやり直します。"
-          : "このブラウザの中に保存しています。押すと詳しい説明が出ます";
     els.saveStatus.dataset.vault = stateName;
     renderSaveStatus();
   }
@@ -520,7 +583,7 @@
     }
     if (els.locationDialog?.dataset.envOverride === "true") {
       hints.push(
-        "YAML_NOTES_VAULT で保存先が固定されているため、ここでは変更できません。"
+        "環境変数 SYMPL_VAULT で保存先が固定されているため、ここでは変更できません。"
       );
     }
     setLocationNote(hints.join(" "));
@@ -532,7 +595,7 @@
       return;
     }
     showSnackbar(
-      "このブラウザの中に保存しています。保存先を変えるには sympl-mcp を入れてください（README の「AI との連携」）。",
+      "このブラウザの中に保存しています。保存先を変えるには sympl-host を入れてください（README の「AI との連携」）。",
       "",
       null,
       9000
@@ -575,7 +638,7 @@
       if (option) option.dataset.disabled = String(disabled);
     }
     if (els.locationName) {
-      els.locationName.value = info.rootName || "YAML Notes";
+      els.locationName.value = info.rootName || "Sympl";
     }
     if (els.locationPath) {
       els.locationPath.value = info.path || "";
@@ -646,11 +709,13 @@
     els.locationSubmit.disabled = true;
     try {
       captureActiveContent();
-      if (revision !== savedRevision) {
+      if (revision !== savedRevision || vaultDirty) {
         await saveNow();
-        if (revision !== savedRevision) {
+        // ブラウザに控えただけ（未同期）の変更も、今のフォルダに送れてから切り替える。
+        // 切り替えると、写しは新しい保存先の内容で置き換わるため
+        if (revision !== savedRevision || vaultDirty) {
           setLocationNote(
-            "保存できていない変更があるため、保存先を変更できません。"
+            "今のフォルダに送れていない変更があるため、保存先を変更できません。つながってからもう一度お試しください。"
           );
           return;
         }
@@ -725,10 +790,12 @@
     revision += 1;
     savedRevision = revision;
     remotePending = false;
+    vaultDirty = false;
     renderRail();
     renderWorkspace();
     applyView();
     setSaveStatus("saved");
+    runInBackground(mirrorToBrowser(false), "editor.mirror");
   }
 
   // 外から来た内容をモデルに入れる。setValue はカーソルを先頭へ戻すので、
@@ -872,7 +939,7 @@
       applyView();
       if (conflicts.length > 0) {
         showSnackbar(
-          "Vault と競合しました。ローカルの内容を「競合コピー」として残しました。",
+          "フォルダの内容と食い違いました。この画面の内容を「競合コピー」として残しました。",
           "",
           null,
           9000
@@ -1786,29 +1853,44 @@
       saved: "保存済み",
       pending: "未保存",
       saving: "保存中…",
+      unsynced: "未同期",
       error: "保存できません",
     };
     const stateName = els.saveStatus.dataset.state;
     const connection = els.saveStatus.dataset.vault;
-    const indicatorState = connection === "error" ? "error" : stateName;
+    // フォルダにつながらなくても、控えまで書けていれば「保存できません」ではない
+    const indicatorState =
+      stateName === "saved" && connection === "error" ? "unsynced" : stateName;
     els.saveStatus.dataset.save = indicatorState;
     els.vaultStatus.dataset.save = indicatorState;
-    const saveLabel = labels[stateName];
-    const syncLabel = connection === "error"
-      ? "Vault に接続できません"
-      : connection === "vault" ? "Vault に接続済み" : "ローカル保存";
-    const label = `${saveLabel}。${syncLabel}`;
-    els.saveStatus.setAttribute("aria-label", `同期状況を表示。${label}`);
+    // 書き終えていても、フォルダとつながっていなければそれを伝える
+    const label =
+      connection === "error" && stateName === "saved"
+        ? "フォルダに接続できません"
+        : labels[stateName];
+    els.vaultStatusText.textContent = label;
+    els.saveStatus.setAttribute("aria-label", label);
     els.saveStatus.title = label;
     if (els.saveAnnouncement.textContent !== label) {
       els.saveAnnouncement.textContent = label;
     }
     if (!els.saveDetails.open) return;
-    els.saveDetailsState.textContent = saveLabel;
-    els.saveDetailsSync.textContent = syncLabel;
+    els.saveDetailsState.textContent = label;
     els.saveDetailsLocation.textContent = vaultMode && vaultRoot ? vaultRoot : "このブラウザ";
-    els.saveDetailsError.textContent = lastSaveError?.message || "";
+    els.saveDetailsError.textContent =
+      lastSaveError?.message ||
+      (vaultDirty
+        ? "フォルダに書けなかった変更は、このブラウザに控えてあります。つながりしだい自動で送ります。"
+        : "");
     els.saveDetailsError.hidden = !els.saveDetailsError.textContent;
+    els.vaultReconnect.hidden = connection !== "error";
+    // 保存先を選べるのは sympl-host につながっているときだけ
+    els.saveDetailsChange.hidden = connection !== "vault" || readOnlyMode;
+  }
+
+  function openSaveDetails() {
+    els.saveDetails.showModal();
+    renderSaveStatus();
   }
 
   function captureActiveContent() {
@@ -1852,13 +1934,14 @@
     }
 
     saveInFlight = true;
+    let snapshotRevision = revision;
 
     try {
       do {
         saveRequested = false;
         captureActiveContent();
 
-        const snapshotRevision = revision;
+        snapshotRevision = revision;
         setSaveStatus("saving");
 
         if (vaultMode) {
@@ -1879,7 +1962,12 @@
           }
           applyVaultSaveResult(result);
           vaultDocIds = state.documents.map((doc) => doc.id);
+          vaultDirty = false;
+          vaultRetryAttempt = 0;
+          clearTimeout(vaultRetryTimer);
+          vaultRetryTimer = null;
           updateVaultStatus("vault");
+          runInBackground(mirrorToBrowser(false), "editor.mirror");
         } else {
           // 変わったドキュメントだけを書く。書き込む値はストアが複製する
           const result = await notesStore.save(state);
@@ -1907,7 +1995,24 @@
         NT.reportError(error, { boundary: "editor.save", level: "debug" });
         return;
       }
-      if (vaultMode) updateVaultStatus("error");
+      if (vaultMode) {
+        updateVaultStatus("error");
+        // フォルダに書けなかった。ブラウザに控えられれば内容は失われないので、
+        // 「未同期」として再試行を続ける（つながったら reconnectVault が送る）
+        try {
+          await mirrorToBrowser(true);
+          NT.reportError(error, { boundary: "editor.save", level: "debug" });
+          savedRevision = snapshotRevision;
+          vaultDirty = true;
+          lastSaveError = null;
+          saveRetryPaused = false;
+          setSaveStatus(revision === savedRevision ? "unsynced" : "pending");
+          scheduleVaultRetry();
+          return;
+        } catch (mirrorError) {
+          NT.reportError(mirrorError, { boundary: "editor.mirror", level: "warn" });
+        }
+      }
       // 保存・Vault の既知のコードは onError の購読者がスナックバーで伝える
       lastSaveError = NT.reportError(error, {
         boundary: "editor.save",
@@ -1928,6 +2033,18 @@
         scheduleSave();
       }
     }
+  }
+
+  // 起動直後: 控えにだけある変更を送る、フォルダの内容を控える、つながらなければ再試行を始める
+  function startVaultSync() {
+    if (!vaultMode || readOnlyMode || saveBlocked) return;
+    if (vaultDirty) {
+      setSaveStatus("unsynced");
+      if (vaultReachableAtStart) runInBackground(saveNow(), "editor.save");
+    } else if (vaultReachableAtStart) {
+      runInBackground(mirrorToBrowser(false), "editor.mirror");
+    }
+    if (!vaultReachableAtStart) scheduleVaultRetry();
   }
 
   /* ---------- Rail ---------- */
@@ -3907,52 +4024,39 @@
     editor.revealLine(next);
   }
 
-  // 確定した「：」「:」を、YAML の区切りとして使える「: 」に直す
+  // キーのあとに打った全角の「：」を、YAML の区切りの「: 」に直す
+  // （どの「：」を直すかは lib/yaml-colon.js）
   function installYamlColonAssist() {
     let composing = false;
     let converting = false;
 
     const convert = () => {
-      if (converting) return;
+      if (converting || readOnlyMode) return;
       const model = editor.getModel();
       const selections = editor.getSelections();
       if (!model || selections?.length !== 1) return;
       const [selection] = selections;
       if (!selection.isEmpty()) return;
 
-      const position = selection.getPosition();
-      const line = model.getLineContent(position.lineNumber);
-      const column = position.column;
-      if (column < 2) return;
-      const previous = line[column - 2];
-      if (previous !== "：" && previous !== ":") return;
+      const { lineNumber, column } = selection.getPosition();
+      const edit = NT.yamlColon.colonEdit(model.getLineContent(lineNumber), column);
+      if (!edit) return;
 
-      // すでに直後の半角スペースがあるなら、全角コロンを半角に直すだけにする
-      const hasSpace = line[column - 1] === " ";
-      if (previous === ":" && hasSpace) return;
-      const text = hasSpace ? ":" : ": ";
-
+      const caret = edit.startColumn + edit.text.length;
       converting = true;
       try {
+        // 打った文字とは別の取り消し単位にして、⌘Z 1 回で「：」に戻せるようにする
+        editor.pushUndoStop();
         editor.executeEdits(
           "yaml-colon",
           [{
-            range: new monaco.Range(
-              position.lineNumber,
-              column - 1,
-              position.lineNumber,
-              column
-            ),
-            text,
+            range: new monaco.Range(lineNumber, edit.startColumn, lineNumber, edit.endColumn),
+            text: edit.text,
             forceMoveMarkers: true,
           }],
-          [new monaco.Selection(
-            position.lineNumber,
-            column + text.length - 1,
-            position.lineNumber,
-            column + text.length - 1
-          )]
+          [new monaco.Selection(lineNumber, caret, lineNumber, caret)]
         );
+        editor.pushUndoStop();
       } finally {
         converting = false;
       }
@@ -3965,7 +4069,7 @@
     });
     editor.onDidType((text) => {
       if (composing) return;
-      if (text.includes("：") || text.includes(":")) convert();
+      if (text.includes("：")) convert();
     });
     editor.onDidCompositionEnd(() => {
       composing = false;
@@ -4068,9 +4172,10 @@
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
     els.reloadPage.addEventListener("click", () => location.reload());
-    els.saveStatus.addEventListener("click", () => {
-      els.saveDetails.showModal();
-      renderSaveStatus();
+    els.vaultStatus.addEventListener("click", openSaveDetails);
+    els.saveDetailsChange.addEventListener("click", () => {
+      els.saveDetails.close();
+      requestLocationSettings();
     });
 
     els.toggleTabSearch.addEventListener("click", () => setTabSearchOpen(els.tabSearch.inert));
@@ -4152,17 +4257,17 @@
         event.preventDefault();
         moveTabSearch(event.key === "ArrowDown" ? 1 : -1, { keepPanelOpen: true });
       } else if (
+        // 検索欄では ← / → は文字カーソルを動かす。結果の行にいるときだけタブを替える
         (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        (event.target === els.tabSearchInput ||
-          (event.target instanceof Element &&
-            Boolean(event.target.closest(".tab-search-result"))))
+        event.target instanceof Element &&
+        event.target.closest(".tab-search-result")
       ) {
         if (stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1)) {
           event.preventDefault();
-          if (event.target !== els.tabSearchInput) els.tabSearchInput.focus();
+          els.tabSearchResults.querySelector(".tab-search-result")?.focus();
         }
       }
     });
@@ -4322,8 +4427,6 @@
       }
     });
 
-    els.vaultStatus?.addEventListener("click", requestLocationSettings);
-    els.openLocation?.addEventListener("click", requestLocationSettings);
 
     els.locationForm?.addEventListener("change", updateLocationFields);
     els.locationForm?.addEventListener("input", updateLocationFields);
@@ -4340,7 +4443,9 @@
       if (document.visibilityState === "hidden" && revision !== savedRevision) {
         runInBackground(saveNow(), "editor.save");
       }
+      if (document.visibilityState === "visible") retryVaultNow();
     });
+    window.addEventListener("online", retryVaultNow);
 
     window.addEventListener("pagehide", (event) => {
       captureActiveContent();
@@ -4653,7 +4758,7 @@
     applyInitialView();
 
     if (vaultMode) {
-      updateVaultStatus("vault");
+      updateVaultStatus(vaultReachableAtStart ? "vault" : "error");
       vaultClient?.onChange(handleVaultChanged);
       vaultWatchSuppressedUntil = Date.now() + 1500;
       vaultClient?.onStatus(({ available, root }) => {
@@ -4680,10 +4785,11 @@
     renderRail();
     renderWorkspace();
     applyView();
+    startVaultSync();
 
     if (vaultImported) {
       showSnackbar(
-        "既存のノートを Vault に移行しました。",
+        "このブラウザのノートをフォルダに移しました。",
         "",
         null,
         9000

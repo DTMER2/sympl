@@ -30,12 +30,12 @@
       actions: ["export", "retry"],
     },
     HOST_UNAVAILABLE: {
-      title: "Vault に接続できません",
-      body: "編集中の内容はこのページに残っていますが、まだ保存されていません。Native Host が動いているか確認して、再接続してください。",
+      title: "フォルダに接続できません",
+      body: "編集中の内容はこのページに残っていますが、まだ保存されていません。sympl-host が入っているか確認して、再接続してください。",
       actions: ["reconnect"],
     },
     HOST_TIMEOUT: {
-      title: "Vault の応答がありません",
+      title: "フォルダの応答がありません",
       body: "しばらく待ってから再接続してください。",
       actions: ["reconnect", "retry"],
     },

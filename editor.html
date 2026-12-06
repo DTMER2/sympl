@@ -133,18 +133,10 @@
           <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
           <span>ショートカット</span>
         </button>
-        <button type="button" class="rail-action" id="open-location">
-          <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
-          <span>保存先</span>
-        </button>
-        <button type="button" class="text-btn vault-reconnect" id="vault-reconnect" hidden>
-          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
-          <span>再接続</span>
-        </button>
         <div class="rail-status-row">
-          <button type="button" class="vault-status" id="vault-status" data-state="local" data-save="saved" title="ノートの保存先">
+          <button type="button" class="vault-status" id="vault-status" data-state="local" data-save="saved" aria-haspopup="dialog" title="保存の状態と保存先を表示">
             <span class="save-indicator" aria-hidden="true"></span>
-            <span id="vault-status-text">ローカル保存</span>
+            <span id="vault-status-text">保存済み</span>
           </button>
           <p class="version" id="app-version"></p>
         </div>
@@ -252,9 +244,9 @@
               <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
             </button>
             <span class="status-validation" aria-live="polite">YAML <span id="status-validation"></span></span>
-            <button type="button" class="icon-btn save-status" id="save-status" data-state="saved" data-save="saved" aria-haspopup="dialog" aria-label="同期状況を表示。保存済み" title="同期状況を表示">
+            <span class="save-status" id="save-status" role="img" data-state="saved" data-save="saved" aria-label="保存済み" title="保存済み">
               <span class="save-indicator" aria-hidden="true"></span>
-            </button>
+            </span>
             <span class="sr-only" id="save-announcement" role="status"></span>
           </div>
         </div>
@@ -338,12 +330,13 @@
     <div class="dialog-body">
       <h2 class="dialog-title" id="save-details-title">保存と同期</h2>
       <dl class="save-details-list">
-        <dt>保存</dt><dd id="save-details-state"></dd>
-        <dt>同期</dt><dd id="save-details-sync"></dd>
+        <dt>状態</dt><dd id="save-details-state"></dd>
         <dt>保存先</dt><dd id="save-details-location"></dd>
       </dl>
       <p class="dialog-note" id="save-details-error" hidden></p>
       <div class="dialog-actions">
+        <button type="button" class="text-btn" id="vault-reconnect" hidden>再接続</button>
+        <button type="button" class="text-btn" id="save-details-change" hidden>保存先を変更</button>
         <button type="button" class="filled-btn" data-close autofocus>閉じる</button>
       </div>
     </div>
@@ -433,8 +426,10 @@
   <script src="ui/monaco-theme.js"></script>
   <script src="lib/storage.js"></script>
   <script src="lib/notes-store.js"></script>
+  <script src="lib/vault-sync.js"></script>
   <script src="lib/yaml-list.js"></script>
   <script src="lib/yaml-wrap.js"></script>
+  <script src="lib/yaml-colon.js"></script>
   <script src="ui/monaco-wrap.js"></script>
   <script src="vendor/js-yaml/js-yaml.min.js"></script>
   <script src="vendor/monaco/vs/loader.js"></script>
