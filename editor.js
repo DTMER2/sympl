@@ -5,6 +5,7 @@
   const VALIDATION_OWNER = "yaml-notes";
   const YAML_LANGUAGE_ID = "yaml-notes";
   const RAIL_PREF_KEY = "yamlNotes.railCollapsed";
+  const SETTINGS_KEY = "yamlNotes.settings";
   const IMAGE_DB_NAME = "yamlNotesImages";
   const IMAGE_STORE_NAME = "images";
   const IMAGE_MAX_DIMENSION = 2000;
@@ -43,13 +44,13 @@
     lockReload: $("lock-reload"),
     openHelp: $("open-help"),
     openLocation: $("open-location"),
+    openSettings: $("open-settings"),
     docLayout: $("doc-layout"),
     noDoc: $("no-doc"),
     noDocTitle: $("no-doc-title"),
     noDocText: $("no-doc-text"),
     emptyNewDocLabel: $("empty-new-doc-label"),
     toggleRail: $("toggle-rail"),
-    drawerClose: $("drawer-close"),
     drawerScrim: $("drawer-scrim"),
     workspace: $("workspace"),
     docTitle: $("doc-title"),
@@ -97,6 +98,12 @@
     renameInput: $("rename-input"),
     helpDialog: $("help-dialog"),
     locationDialog: $("location-dialog"),
+    settingsDialog: $("settings-dialog"),
+    settingColonAssist: $("setting-colon-assist"),
+    settingBackground: $("setting-background"),
+    settingText: $("setting-text"),
+    resetBackground: $("reset-background"),
+    resetText: $("reset-text"),
     locationForm: $("location-form"),
     locationNameField: $("location-name-field"),
     locationName: $("location-name"),
@@ -193,6 +200,154 @@
     // 設定を読めなくても初期状態で動作する
     NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
   }
+
+  /* ---------- Settings ---------- */
+
+  // 空文字はテーマの既定色（ライト／ダーク）に従う
+  const DEFAULT_SETTINGS = Object.freeze({
+    colonAssist: true,
+    backgroundColor: "",
+    textColor: "",
+  });
+  // 配色を設定したときに作業領域で上書きする M3 カラーロール
+  const APPEARANCE_ROLES = Object.freeze([
+    "surface",
+    "surface-container-lowest",
+    "surface-container-low",
+    "surface-container",
+    "surface-container-high",
+    "surface-container-highest",
+    "on-surface",
+    "on-surface-variant",
+    "primary",
+    "on-primary",
+    "secondary",
+    "on-secondary",
+    "tertiary",
+    "on-tertiary",
+    "primary-container",
+    "on-primary-container",
+    "secondary-container",
+    "on-secondary-container",
+    "tertiary-container",
+    "on-tertiary-container",
+    "outline",
+    "outline-variant",
+  ]);
+  const settings = { ...DEFAULT_SETTINGS };
+
+  function hexColor(value) {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim();
+    return /^#[0-9a-f]{6}$/i.test(trimmed) ? trimmed.toLowerCase() : "";
+  }
+
+  function mixHex(foreground, background, ratio) {
+    const parse = (hex) => {
+      const match = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+      if (!match) return null;
+      const value = parseInt(match[1], 16);
+      return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+    };
+    const fg = parse(foreground);
+    const bg = parse(background);
+    if (!fg || !bg) return foreground;
+
+    const channel = (index) =>
+      Math.round(fg[index] * ratio + bg[index] * (1 - ratio));
+    return `#${[0, 1, 2]
+      .map((index) => channel(index).toString(16).padStart(2, "0"))
+      .join("")}`;
+  }
+
+  function loadSettings() {
+    try {
+      const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
+      if (!raw) return;
+      const stored = JSON.parse(raw);
+      if (!stored || typeof stored !== "object") return;
+      settings.colonAssist = stored.colonAssist !== false;
+      settings.backgroundColor = hexColor(stored.backgroundColor);
+      settings.textColor = hexColor(stored.textColor);
+    } catch (error) {
+      // 壊れた設定は既定値で動かす
+      NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
+    }
+  }
+
+  function saveSettings() {
+    try {
+      globalThis.localStorage?.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (error) {
+      NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
+    }
+  }
+
+  // CSS 側のエディタ配色（.editor-sheet）と Monaco のテーマへ反映する。
+  // 作業領域（ヘッダー・タブ・本文・ステータス）の文字色も合わせる
+  function applyAppearance() {
+    const root = document.documentElement;
+    const workspace = els.workspace;
+    const styles = getComputedStyle(root);
+    const baseBackground =
+      hexColor(styles.getPropertyValue("--md-sys-color-surface-container-lowest")) ||
+      "#ffffff";
+    const baseForeground =
+      hexColor(styles.getPropertyValue("--md-sys-color-on-surface")) ||
+      "#1c1c1c";
+    const background = settings.backgroundColor;
+    const foreground = settings.textColor;
+
+    if (background) root.style.setProperty("--nt-editor-bg", background);
+    else root.style.removeProperty("--nt-editor-bg");
+    if (foreground) root.style.setProperty("--nt-editor-fg", foreground);
+    else root.style.removeProperty("--nt-editor-fg");
+
+    // 背景色・文字色から作業領域の M3 ロールを作り直す。タブやボタンの
+    // primary が元テーマのままだと、明るい背景に明るい文字が乗って読めなくなる
+    for (const role of APPEARANCE_ROLES) {
+      workspace.style.removeProperty(`--md-sys-color-${role}`);
+    }
+
+    if (background || foreground) {
+      const bg = background || baseBackground;
+      const fg = foreground || baseForeground;
+      const mix = (ratio) => mixHex(fg, bg, ratio);
+      const palette = {
+        surface: bg,
+        "surface-container-lowest": bg,
+        "surface-container-low": mix(0.05),
+        "surface-container": mix(0.07),
+        "surface-container-high": mix(0.09),
+        "surface-container-highest": mix(0.12),
+        "on-surface": fg,
+        "on-surface-variant": mix(0.7),
+        primary: mix(0.78),
+        "on-primary": bg,
+        secondary: mix(0.72),
+        "on-secondary": bg,
+        tertiary: mix(0.78),
+        "on-tertiary": bg,
+        "primary-container": mix(0.12),
+        "on-primary-container": fg,
+        "secondary-container": mix(0.16),
+        "on-secondary-container": fg,
+        "tertiary-container": mix(0.12),
+        "on-tertiary-container": fg,
+        outline: mix(0.5),
+        "outline-variant": mix(0.24),
+      };
+
+      for (const [role, value] of Object.entries(palette)) {
+        workspace.style.setProperty(`--md-sys-color-${role}`, value);
+      }
+    }
+
+    updateTheme();
+  }
+
+  loadSettings();
+  applyAppearance();
 
   /* ---------- Helpers ---------- */
 
@@ -3531,6 +3686,27 @@
     els.helpDialog.showModal();
   }
 
+  function renderSettings() {
+    const styles = getComputedStyle(document.documentElement);
+    els.settingColonAssist.checked = settings.colonAssist;
+    els.settingBackground.value =
+      settings.backgroundColor ||
+      hexColor(styles.getPropertyValue("--md-sys-color-surface-container-lowest")) ||
+      "#ffffff";
+    els.settingText.value =
+      settings.textColor ||
+      hexColor(styles.getPropertyValue("--md-sys-color-on-surface")) ||
+      "#1c1c1c";
+    els.resetBackground.disabled = !settings.backgroundColor;
+    els.resetText.disabled = !settings.textColor;
+  }
+
+  function openSettings() {
+    closeMenu({ restoreFocus: false });
+    renderSettings();
+    els.settingsDialog.showModal();
+  }
+
   /* ---------- Snackbar ---------- */
 
   function showSnackbar(message, actionLabel = "", action = null, duration = 7000) {
@@ -3623,11 +3799,48 @@
   }
 
   // Monaco の色は tokens.css の M3 color roles から作る。配色は表示中の
-  // スキーム（ライト／ダーク）の値を読むので、切り替えのたびに作り直す
+  // スキーム（ライト／ダーク）の値を読むので、切り替えのたびに作り直す。
+  // エディタの背景色・文字色が設定されていれば、その 2 色から階調を作る
   function defineThemes() {
     const styles = getComputedStyle(document.documentElement);
-    const readRole = (role) =>
-      styles.getPropertyValue(`--md-sys-color-${role}`);
+    const baseRole = (role) =>
+      styles.getPropertyValue(`--md-sys-color-${role}`).trim();
+    const background = settings.backgroundColor;
+    const foreground = settings.textColor;
+
+    let readRole = baseRole;
+    if (background || foreground) {
+      const bg = background || baseRole("surface-container-lowest");
+      const fg = foreground || baseRole("on-surface");
+      const mix = (ratio) => mixHex(fg, bg, ratio);
+      readRole = (role) => {
+        switch (role) {
+          case "surface-container-lowest":
+            return bg;
+          case "on-surface":
+            return fg;
+          case "on-surface-variant":
+            return mix(0.7);
+          case "outline-variant":
+            return mix(0.24);
+          case "primary":
+          case "secondary":
+          case "tertiary":
+            return mix(0.78);
+          case "secondary-container":
+            return mix(0.16);
+          case "primary-container":
+            return mix(0.12);
+          case "surface-container-low":
+            return mix(0.05);
+          case "surface-container":
+            return mix(0.07);
+          default:
+            return baseRole(role);
+        }
+      };
+    }
+
     monaco.editor.defineTheme(
       preferredTheme(),
       NT.ui.monacoTheme(readRole, { dark: darkQuery.matches })
@@ -3876,6 +4089,7 @@
     let converting = false;
 
     const convert = () => {
+      if (!settings.colonAssist) return;
       if (converting) return;
       const model = editor.getModel();
       const selections = editor.getSelections();
@@ -3927,7 +4141,7 @@
       composing = true;
     });
     editor.onDidType((text) => {
-      if (composing) return;
+      if (composing || !settings.colonAssist) return;
       if (text.includes("：") || text.includes(":")) convert();
     });
     editor.onDidCompositionEnd(() => {
@@ -4027,9 +4241,37 @@
     els.emptyNewDoc.addEventListener("click", addDocument);
     els.addTab.addEventListener("click", addTab);
     els.toggleRail.addEventListener("click", toggleRailPanel);
-    els.drawerClose.addEventListener("click", () => closeDrawer());
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
+    els.openSettings.addEventListener("click", openSettings);
+    els.settingColonAssist.addEventListener("change", () => {
+      settings.colonAssist = els.settingColonAssist.checked;
+      saveSettings();
+    });
+    els.settingBackground.addEventListener("input", () => {
+      settings.backgroundColor = hexColor(els.settingBackground.value);
+      els.resetBackground.disabled = !settings.backgroundColor;
+      saveSettings();
+      applyAppearance();
+    });
+    els.settingText.addEventListener("input", () => {
+      settings.textColor = hexColor(els.settingText.value);
+      els.resetText.disabled = !settings.textColor;
+      saveSettings();
+      applyAppearance();
+    });
+    els.resetBackground.addEventListener("click", () => {
+      settings.backgroundColor = "";
+      saveSettings();
+      applyAppearance();
+      renderSettings();
+    });
+    els.resetText.addEventListener("click", () => {
+      settings.textColor = "";
+      saveSettings();
+      applyAppearance();
+      renderSettings();
+    });
     els.reloadPage.addEventListener("click", () => location.reload());
     els.saveStatus.addEventListener("click", () => {
       els.saveDetails.showModal();
@@ -4329,7 +4571,7 @@
       applyView();
     });
 
-    darkQuery.addEventListener("change", updateTheme);
+    darkQuery.addEventListener("change", applyAppearance);
   }
 
   // ⌘F / Ctrl+F は Monaco の検索ではなく、ヘッダーのタブ検索を開く

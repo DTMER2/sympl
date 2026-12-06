@@ -68,6 +68,12 @@
       <symbol id="i-menu" viewBox="0 0 24 24">
         <path d="M3 6h18M3 12h18M3 18h18"/>
       </symbol>
+      <symbol id="i-tune" viewBox="0 0 24 24">
+        <path d="M4 7h6M14 7h6M4 12h10M18 12h2M4 17h2M10 17h10"/>
+        <circle cx="12" cy="7" r="2"/>
+        <circle cx="16" cy="12" r="2"/>
+        <circle cx="8" cy="17" r="2"/>
+      </symbol>
       <symbol id="i-forward" viewBox="0 0 24 24">
         <path d="M4 12h15.5M13 5l7 7-7 7"/>
       </symbol>
@@ -98,8 +104,8 @@
           <img class="brand-mark" src="icons/sympl.svg" width="28" height="28" alt="">
           <span class="brand-name">Sympl</span>
         </div>
-        <button type="button" class="icon-btn drawer-close" id="drawer-close" aria-label="ドキュメント一覧を閉じる">
-          <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+        <button type="button" class="icon-btn open-in-tab" id="open-in-tab" aria-label="タブで開く" title="タブで開く" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-open-tab"/></svg>
         </button>
       </div>
 
@@ -136,6 +142,10 @@
         <button type="button" class="rail-action" id="open-location">
           <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
           <span>保存先</span>
+        </button>
+        <button type="button" class="rail-action" id="open-settings">
+          <svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg>
+          <span>設定</span>
         </button>
         <button type="button" class="text-btn vault-reconnect" id="vault-reconnect" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
@@ -206,9 +216,6 @@
           <button type="button" class="icon-btn" id="toggle-tab-search" aria-label="タブを横断して検索" aria-controls="tab-search" aria-expanded="false" title="タブを横断して検索">
             <svg class="icon tab-search-open-icon" aria-hidden="true"><use href="#i-search"/></svg>
             <svg class="icon tab-search-close-icon" aria-hidden="true"><use href="#i-close"/></svg>
-          </button>
-          <button type="button" class="icon-btn open-in-tab" id="open-in-tab" aria-label="タブで開く" title="タブで開く" hidden>
-            <svg class="icon" aria-hidden="true"><use href="#i-open-tab"/></svg>
           </button>
         </header>
 
@@ -422,6 +429,42 @@
         <button type="submit" class="filled-btn" id="location-submit">この保存先を使う</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="dialog settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-body">
+      <h2 class="dialog-title" id="settings-title">設定</h2>
+
+      <section class="settings-section">
+        <h3 class="settings-heading">入力</h3>
+        <label class="settings-toggle">
+          <span class="settings-toggle-copy">
+            <span class="settings-toggle-label" id="setting-colon-label">コロンを「: 」に変換</span>
+            <span class="settings-toggle-note" id="setting-colon-note">全角の「：」や半角の「:」を確定したとき、YAML の区切りとして使える「: 」に直します。</span>
+          </span>
+          <input type="checkbox" class="settings-switch" id="setting-colon-assist" role="switch" aria-labelledby="setting-colon-label" aria-describedby="setting-colon-note">
+        </label>
+      </section>
+
+      <section class="settings-section">
+        <h3 class="settings-heading">配色</h3>
+        <div class="settings-color-row">
+          <label for="setting-background">背景色</label>
+          <input type="color" class="settings-color" id="setting-background">
+          <button type="button" class="text-btn settings-reset" id="reset-background" aria-label="背景色を既定に戻す">既定</button>
+        </div>
+        <div class="settings-color-row">
+          <label for="setting-text">文字色</label>
+          <input type="color" class="settings-color" id="setting-text">
+          <button type="button" class="text-btn settings-reset" id="reset-text" aria-label="文字色を既定に戻す">既定</button>
+        </div>
+        <p class="dialog-note">「既定」に戻すと、ライト／ダークのテーマ色に戻ります。キーやコメントの色も、選んだ文字色に合わせて調整します。</p>
+      </section>
+
+      <div class="dialog-actions">
+        <button type="button" class="filled-btn" data-close>閉じる</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="lib/errors.js"></script>
