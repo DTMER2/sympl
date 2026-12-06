@@ -2319,7 +2319,7 @@
     tabSearchDecorations.set(decorations);
   }
 
-  function moveTabSearch(direction) {
+  function moveTabSearch(direction, { keepPanelOpen = false } = {}) {
     if (!editor) return;
     refreshTabSearch();
     const total = tabSearchMatches.length;
@@ -2327,10 +2327,10 @@
     const index = tabSearchIndex < 0
       ? (direction > 0 ? 0 : total - 1)
       : (tabSearchIndex + direction + total) % total;
-    selectTabSearchMatch(index);
+    selectTabSearchMatch(index, { keepPanelOpen });
   }
 
-  function selectTabSearchMatch(index) {
+  function selectTabSearchMatch(index, { keepPanelOpen = false } = {}) {
     const match = tabSearchMatches[index];
     if (!editor || !match) return;
     const { tabId } = match;
@@ -2342,9 +2342,14 @@
     const group = tabSearchSnapshot.groups.find(({ tab }) => tab.id === tabId);
     tabSearchPage = Math.floor((index - group.start) / TAB_SEARCH_PAGE_SIZE);
     if (els.tabSearchPanel.contains(document.activeElement)) els.tabSearchInput.focus();
-    tabSearchPanelOpen = false;
+    tabSearchPanelOpen = keepPanelOpen;
     renderTabSearchCount();
     editor.revealRangeInCenter(range);
+    if (keepPanelOpen) {
+      els.tabSearchResults
+        .querySelector('[aria-current="true"]')
+        ?.scrollIntoView({ block: "nearest" });
+    }
   }
 
   function setTabSearchPanelOpen(open) {
@@ -3760,6 +3765,7 @@
       suggest: { showWords: false },
     });
     installYamlListKeys();
+    installYamlColonAssist();
     // 「キー: 値」の折り返しを値の位置に揃え、折り返した行での IME の表示を直す
     NT.monacoWrap?.install(editor, monaco);
     tabSearchDecorations = editor.createDecorationsCollection();
@@ -3852,6 +3858,50 @@
         "ntEmptyYamlItem && editorTextFocus && !suggestWidgetVisible && !editorReadonly"
       );
     }
+  }
+
+  // 日本語入力で確定した「：」を、YAML の区切りとして使える「: 」に直す
+  function installYamlColonAssist() {
+    let converting = false;
+
+    const convert = () => {
+      if (converting) return;
+      const model = editor.getModel();
+      const selections = editor.getSelections();
+      if (!model || selections?.length !== 1) return;
+      const [selection] = selections;
+      if (!selection.isEmpty()) return;
+
+      const position = selection.getPosition();
+      const line = model.getLineContent(position.lineNumber);
+      const column = position.column;
+      if (column < 2 || line[column - 2] !== "：") return;
+
+      converting = true;
+      try {
+        editor.executeEdits(
+          "yaml-colon",
+          [{
+            range: new monaco.Range(
+              position.lineNumber,
+              column - 1,
+              position.lineNumber,
+              column
+            ),
+            text: ": ",
+            forceMoveMarkers: true,
+          }],
+          [new monaco.Selection(position.lineNumber, column + 1, position.lineNumber, column + 1)]
+        );
+      } finally {
+        converting = false;
+      }
+    };
+
+    editor.onDidType((text) => {
+      if (text.includes("：")) convert();
+    });
+    editor.onDidCompositionEnd(convert);
   }
 
   function updateTheme() {
@@ -4023,6 +4073,15 @@
       } else if (event.key === "Enter" && event.target === els.tabSearchInput) {
         event.preventDefault();
         moveTabSearch(event.shiftKey ? -1 : 1);
+      } else if (
+        (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+        event.target === els.tabSearchInput &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        event.preventDefault();
+        moveTabSearch(event.key === "ArrowDown" ? 1 : -1, { keepPanelOpen: true });
       }
     });
 
@@ -4192,6 +4251,7 @@
     els.locationDialog?.addEventListener("close", resetLocationConfirm);
 
     document.addEventListener("keydown", handleGlobalKeydown);
+    document.addEventListener("keydown", handleFindShortcut, true);
     document.addEventListener("keydown", handleRedoShortcut, true);
 
     document.addEventListener("visibilitychange", () => {
@@ -4225,6 +4285,31 @@
     });
 
     darkQuery.addEventListener("change", updateTheme);
+  }
+
+  // ⌘F / Ctrl+F は Monaco の検索ではなく、ヘッダーのタブ検索を開く
+  function handleFindShortcut(event) {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+      return;
+    }
+    if (event.key.toLowerCase() !== "f") return;
+    if (anyDialogOpen() || !els.contextMenu.hidden) return;
+    if (!getActiveDoc() || els.docLayout.hidden) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (compactQuery.matches && isDrawerOpen()) {
+      closeDrawer({ restoreFocus: false });
+    }
+    if (els.tabSearch.inert) {
+      setTabSearchOpen(true);
+    } else {
+      els.tabSearchInput.focus();
+      els.tabSearchInput.select();
+      if (els.tabSearchInput.value) setTabSearchPanelOpen(true);
+    }
   }
 
   // Chrome のメニューに奪われない範囲で ⌘Y / Ctrl+Y をやり直しに割り当てる
