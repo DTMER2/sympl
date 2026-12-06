@@ -8,6 +8,21 @@
  * Monaco is created later than the search, so the editor calls
  * attachEditor() from createEditor.
  *
+ * Keys in the search box: ↑↓ jump to the previous / next match at once and
+ * start "choosing a result" (data-browsing on the form, no text cursor
+ * shown). While choosing, ← → change the tab of results and jump to its first
+ * match. Typing, Backspace, a click in the box or leaving it goes back to the
+ * text. The focus stays in the box all along, so Japanese input is not
+ * disturbed. ⌘F opens the search, and closes it (back to the editor) when
+ * pressed in it.
+ *
+ * The result panel lies over the top of the editor. While it is open, a jump
+ * puts the match in the middle of the part below the panel, and an empty zone
+ * above line 1 (as tall as the panel covers) lets the first lines scroll down
+ * there too. Adding or removing the zone moves the scroll position by the
+ * same amount, so nothing on screen moves (Monaco's find widget does the same
+ * with find.addExtraSpaceOnTop).
+ *
  * NT.tabSearch.create(deps) returns { setOpen, refresh, renderHighlights,
  * attachEditor, bindEvents, handleFindShortcut }.
  * deps: getActiveDoc(), getActiveTab(), setActiveTab(tabId, options),
@@ -22,6 +37,8 @@
   const logic = NT.tabSearch;
   // ⌘ / Ctrl / Alt を押していない（Shift は問わない）
   const noAltMod = (event) => ["", "Shift"].includes(NT.ui.modifiers(event));
+  // 押しただけでは文字の入力に戻さないキー
+  const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Enter", "Escape", "ArrowUp", "ArrowDown", "Tab"]);
 
   function create(deps) {
     const $ = (id) => document.getElementById(id);
@@ -54,6 +71,16 @@
     let tabSearchRenderedTabs = null;
     let tabSearchRenderedPage = null;
     let tabSearchDecorations = null;
+    // ↑↓ で結果を選んでいる（← → で結果のタブを替える）
+    let browsing = false;
+    // 一覧に隠れる高さぶん、1 行目の上に足す空き（{ id, height }）
+    let topSpace = null;
+
+    function setBrowsing(on) {
+      browsing = on;
+      if (on) els.tabSearch.dataset.browsing = "true";
+      else delete els.tabSearch.dataset.browsing;
+    }
 
     function setTabSearchOpen(open, { restoreFocus = true } = {}) {
       els.toggleTabSearch.setAttribute("aria-expanded", String(open));
@@ -71,6 +98,7 @@
       tabSearchPanelOpen = open;
       tabSearchRenderedTabs = null;
       tabSearchRenderedPage = null;
+      setBrowsing(false);
       if (open) {
         refreshTabSearch();
         els.tabSearchInput.focus();
@@ -79,6 +107,7 @@
         els.toggleTabSearch.focus();
       }
       if (!open) tabSearchDecorations?.clear();
+      syncTopSpace();
     }
 
     function refreshTabSearch({ reset = false } = {}) {
@@ -214,12 +243,14 @@
       button.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
 
+    // 結果のタブを 1 つ替え、そのタブの最初の一致へ飛ぶ（↑↓ と同じくすぐ飛ぶ）
     function stepTabSearchResultTab(direction) {
       const groups = tabSearchSnapshot?.groups ?? [];
       if (groups.length < 2) return false;
       const current = groups.findIndex(({ tab }) => tab.id === tabSearchResultTabId);
       const index = (Math.max(0, current) + direction + groups.length) % groups.length;
-      tabSearchPanelOpen = true;
+      selectTabSearchMatch(groups[index].start, { keepPanelOpen: true });
+      setBrowsing(true);
       selectTabSearchResultTab(index);
       return true;
     }
@@ -305,8 +336,9 @@
       tabSearchPage = logic.pageOfIndex(index, group);
       if (els.tabSearchPanel.contains(document.activeElement)) els.tabSearchInput.focus();
       tabSearchPanelOpen = keepPanelOpen;
+      if (!keepPanelOpen) setBrowsing(false);
       renderTabSearchCount();
-      editor.revealRangeInCenter(range);
+      revealBelowPanel(range);
       if (keepPanelOpen) {
         els.tabSearchResults
           .querySelector('[aria-current="true"]')
@@ -314,8 +346,62 @@
       }
     }
 
+    // 一覧がエディタの上端から隠している高さ（一覧を閉じていれば 0）
+    function coveredHeight() {
+      const editor = deps.getEditor();
+      if (!editor || els.tabSearchPanel.hidden || els.tabSearch.inert) return 0;
+      const top = editor.getDomNode()?.getBoundingClientRect().top;
+      if (top === undefined) return 0;
+      return Math.max(0, Math.round(els.tabSearchPanel.getBoundingClientRect().bottom - top));
+    }
+
+    // 1 行目の上の空きを、一覧に隠れる高さに合わせる。足した・減らした高さだけ
+    // スクロール位置も動かすので、画面の文字は動かない。空きが画面に見えて
+    // いるあいだは減らさない（減らすと文字が上へ動く）。見えなくなったら減らす
+    function syncTopSpace() {
+      const editor = deps.getEditor();
+      if (!editor?.getModel()) return;
+      const want = coveredHeight();
+      const have = topSpace?.height ?? 0;
+      if (want === have) return;
+      if (want < have && editor.getScrollTop() < have) return;
+      editor.changeViewZones((zones) => {
+        if (topSpace && want === 0) {
+          zones.removeZone(topSpace.id);
+          topSpace = null;
+        } else if (topSpace) {
+          topSpace.zone.heightInPx = want;
+          topSpace.height = want;
+          zones.layoutZone(topSpace.id);
+        } else {
+          const zone = { afterLineNumber: 0, heightInPx: want, domNode: document.createElement("div") };
+          topSpace = { id: zones.addZone(zone), zone, height: want };
+        }
+      });
+      editor.setScrollTop(editor.getScrollTop() + want - have);
+    }
+
+    // 一致を、一覧に隠れていない部分の中ほどに出す
+    function revealBelowPanel(range) {
+      const editor = deps.getEditor();
+      syncTopSpace();
+      const covered = coveredHeight();
+      if (!covered) {
+        editor.revealRangeInCenter(range);
+        return;
+      }
+      // 横方向（長い行）は Monaco に任せ、縦だけ一覧の下に合わせる
+      editor.revealRangeInCenterIfOutsideViewport(range, 1);
+      const { height } = editor.getLayoutInfo();
+      const lineHeight = editor.getOption(deps.getMonaco().editor.EditorOption.lineHeight);
+      const lineTop = editor.getTopForLineNumber(range.startLineNumber);
+      const middle = covered + (height - covered) / 2;
+      editor.setScrollTop(Math.max(0, lineTop + lineHeight / 2 - middle));
+    }
+
     function setTabSearchPanelOpen(open) {
       tabSearchPanelOpen = open;
+      if (!open) setBrowsing(false);
       renderTabSearchPanel();
       if (open) {
         els.tabSearchResultTabs.querySelector('[aria-selected="true"]')
@@ -329,6 +415,17 @@
       const editor = deps.getEditor();
       tabSearchDecorations = editor.createDecorationsCollection();
       editor.onDidChangeModel(renderTabSearchHighlights);
+      // タブを替えると空きはエディタから消える。新しいタブで足し直す
+      editor.onDidChangeModel(() => {
+        topSpace = null;
+        syncTopSpace();
+      });
+      // 一覧を開閉した・結果の数で高さが変わったら、空きを合わせ直す
+      new ResizeObserver(() => syncTopSpace()).observe(els.tabSearchPanel);
+      // 見えていたので残した空きは、スクロールして見えなくなったら減らす
+      editor.onDidScrollChange(({ scrollTopChanged }) => {
+        if (scrollTopChanged && topSpace && topSpace.height > coveredHeight()) syncTopSpace();
+      });
       editor.onDidChangeCursorSelection(({ selection }) => {
         const match = tabSearchMatches[tabSearchIndex];
         if (!match) return;
@@ -360,6 +457,10 @@
       els.tabSearchInput.addEventListener("click", () => {
         if (!tabSearchPanelOpen) setTabSearchPanelOpen(true);
       });
+      // 検索欄をクリックした・日本語入力を始めた・欄を離れたら、文字の入力に戻る
+      els.tabSearchInput.addEventListener("pointerdown", () => setBrowsing(false));
+      els.tabSearchInput.addEventListener("compositionstart", () => setBrowsing(false));
+      els.tabSearchInput.addEventListener("blur", () => setBrowsing(false));
       els.toggleTabSearchResults.addEventListener("click", () => {
         setTabSearchPanelOpen(!tabSearchPanelOpen);
       });
@@ -410,35 +511,36 @@
       }
       els.tabSearch.addEventListener("keydown", (event) => {
         if (deps.isImeKey(event)) return;
+        const onInput = event.target === els.tabSearchInput;
+        const onResult = event.target instanceof Element && event.target.closest(".tab-search-result");
+        const plain = NT.ui.modifiers(event) === "";
         if (event.key === "Escape") {
           event.preventDefault();
           setTabSearchOpen(false);
-        } else if (event.key === "Enter" && event.target === els.tabSearchInput) {
+        } else if (event.key === "Enter" && onInput) {
           event.preventDefault();
           moveTabSearch(event.shiftKey ? -1 : 1);
-        } else if (
-          (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-          event.target === els.tabSearchInput &&
-          noAltMod(event)
-        ) {
+        } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && onInput && noAltMod(event)) {
           event.preventDefault();
           moveTabSearch(event.key === "ArrowDown" ? 1 : -1, { keepPanelOpen: true });
+          if (tabSearchIndex >= 0) setBrowsing(true);
         } else if (
-          // 検索欄では ← / → は文字カーソルを動かす。結果の行にいるときだけタブを替える
           (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
-          noAltMod(event) &&
-          event.target instanceof Element &&
-          event.target.closest(".tab-search-result")
+          plain &&
+          ((browsing && onInput) || onResult)
         ) {
-          if (stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1)) {
-            event.preventDefault();
-            els.tabSearchResults.querySelector(".tab-search-result")?.focus();
-          }
+          // 結果を選んでいるあいだ（と、結果の行にいるとき）は、← → で結果のタブを替える
+          event.preventDefault();
+          stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1);
+        } else if (browsing && onInput && !MODIFIER_KEYS.has(event.key)) {
+          // 文字・Backspace・Shift+← などは、文字の入力に戻してそのまま効かせる
+          setBrowsing(false);
         }
       });
     }
 
-    // ⌘F / Ctrl+F は Monaco の検索ではなく、ヘッダーのタブ検索を開く
+    // ⌘F / Ctrl+F は Monaco の検索ではなく、ヘッダーのタブ検索を開く。
+    // 検索の中で押したら閉じてエディタに戻る
     function handleFindShortcut(event) {
       if (event.defaultPrevented || event.isComposing) return;
       if (NT.ui.modifiers(event) !== "Mod") return;
@@ -451,6 +553,10 @@
       deps.closeDrawerForFind();
       if (els.tabSearch.inert) {
         setTabSearchOpen(true);
+      } else if (els.tabSearch.contains(document.activeElement)) {
+        const editor = deps.getEditor();
+        setTabSearchOpen(false, { restoreFocus: !editor });
+        editor?.focus();
       } else {
         els.tabSearchInput.focus();
         els.tabSearchInput.select();

@@ -33,6 +33,7 @@
     lockDialog: $("lock-dialog"),
     lockReload: $("lock-reload"),
     openHelp: $("open-help"),
+    openSettings: $("open-settings"),
     docLayout: $("doc-layout"),
     noDoc: $("no-doc"),
     noDocTitle: $("no-doc-title"),
@@ -153,6 +154,9 @@
   const hasRuntime = typeof chrome !== "undefined" && Boolean(chrome.runtime?.id);
 
   // タブ横断検索（ui/tab-search.js）
+  // 設定（入力の自動変換）。値は chrome.storage.local、画面は ui/settings.js
+  const settings = NT.settingsUi.create({ reportError: NT.reportError });
+
   const tabSearch = NT.tabSearch.create({
     getActiveDoc: () => getActiveDoc(),
     getActiveTab: () => getActiveTab(),
@@ -2239,6 +2243,11 @@
     els.helpDialog.showModal();
   }
 
+  function openSettings() {
+    closeMenu({ restoreFocus: false });
+    settings.open();
+  }
+
   /* ---------- Snackbar ---------- */
 
   function showSnackbar(message, actionLabel = "", action = null, duration = 7000) {
@@ -2489,7 +2498,10 @@
       fixedOverflowWidgets: true,
       suggest: { showWords: false },
     });
-    NT.editorInput.install(editor, monaco, { isReadOnly: () => readOnlyMode });
+    NT.editorInput.install(editor, monaco, {
+      isReadOnly: () => readOnlyMode,
+      getSettings: () => settings.get(),
+    });
     // 「キー: 値」の折り返しを値の位置に揃え、折り返した行での IME の表示を直す
     NT.monacoWrap?.install(editor, monaco);
     // 「"見出し: 説明":」のキーは、説明を値のように、引用符を薄く描く
@@ -2608,6 +2620,8 @@
     els.drawerClose.addEventListener("click", () => closeDrawer());
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
+    els.openSettings.addEventListener("click", openSettings);
+    settings.bindEvents();
     els.reloadPage.addEventListener("click", () => location.reload());
     els.vaultStatus.addEventListener("click", openSaveDetails);
     els.saveDetailsChange.addEventListener("click", () => {
@@ -3010,6 +3024,7 @@
     updateVersion();
     await detectSurface();
     bindLockUi();
+    await settings.load();
 
     const lockApi = NT.editorLock;
     if (lockApi?.create) {

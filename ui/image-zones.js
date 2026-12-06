@@ -255,21 +255,17 @@
       preview.type = "button";
       preview.className = "note-image-preview";
       preview.setAttribute("aria-label", "貼り付け画像を拡大");
-      preview.title = "選択中にクリック、または Enter キーで拡大";
+      preview.title = "クリック、または Enter キーで拡大";
       const image = document.createElement("img");
       image.src = getImageObjectUrl(record);
       image.alt = "";
       image.draggable = false;
       image.decoding = "async";
       preview.append(image);
-      let wasSelected = false;
-      preview.addEventListener("pointerdown", () => {
-        wasSelected = figure.contains(document.activeElement);
-      });
-      preview.addEventListener("click", (event) => {
+      // クリック 1 回で拡大する（削除・幅の変更のボタンはマウスを重ねると出る）
+      preview.addEventListener("click", () => {
         preview.focus({ preventScroll: true });
-        if (wasSelected || event.detail === 0) openImagePreview(record, figure);
-        wasSelected = false;
+        openImagePreview(record, figure);
       });
 
       const handle = document.createElement("button");

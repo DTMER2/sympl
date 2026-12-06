@@ -28,6 +28,30 @@ test("half-width colons are left alone", () => {
   assert.equal(typed("url: https:"), null);
 });
 
+// 設定「半角『:』も変換する」（既定オフ）。DTMER2 の sympl PR #2 から
+test("with halfWidth, a half-width colon after a key becomes ': '", () => {
+  const half = (line) => colonEdit(line, line.length + 1, { halfWidth: true });
+  assert.deepEqual(half("定義:"), { startColumn: 3, endColumn: 4, text: ": " });
+  assert.equal(half("- CD4:").text, ": ");
+  // 全角は今までどおり
+  assert.equal(half("定義：").text, ": ");
+});
+
+test("with halfWidth, colons that are already YAML or not a key stay", () => {
+  const half = (line, column = line.length + 1) => colonEdit(line, column, { halfWidth: true });
+  // 後ろに空白があれば、もう YAML の区切り
+  assert.equal(half("定義: ", 4), null);
+  // URL の区切り
+  assert.equal(half("https:"), null);
+  assert.equal(half("HTTP:"), null);
+  assert.equal(half("https://example.com", 7), null);
+  assert.equal(half("mailto:"), null);
+  // 時刻、行の 2 つ目のコロン、コメント
+  assert.equal(half("12:"), null);
+  assert.equal(half("時刻: 12:"), null);
+  assert.equal(half("# メモ:"), null);
+});
+
 test("only the first colon on the line is a separator", () => {
   assert.equal(typed("時刻: 12："), null);
   assert.equal(typed("比：1対2："), null);

@@ -687,6 +687,12 @@ button {
   outline: none;
 }
 
+/* Choosing a result with ↑↓ (ui/tab-search.js): the keys go to the results,
+   so the text cursor is not shown until typing goes back to the text. */
+.tab-search[data-browsing="true"] .tab-search-input {
+  caret-color: transparent;
+}
+
 .tab-search-count {
   min-height: var(--space-8);
   padding: 0 var(--space-1);
@@ -722,7 +728,7 @@ button {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  max-height: min(52dvh, 24rem);
+  max-height: var(--nt-search-panel-max-height);
   padding: var(--space-2);
   overflow: hidden;
   border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
@@ -850,9 +856,13 @@ button {
   cursor: pointer;
 }
 
-.tab-search-result:hover,
-.tab-search-result[aria-current="true"] {
+.tab-search-result:hover {
   background: var(--md-sys-color-surface-container-highest);
+}
+
+/* The chosen result is framed, in the text color so it reads in light and dark. */
+.tab-search-result[aria-current="true"] .tab-search-preview {
+  box-shadow: inset 0 0 0 var(--nt-search-current-outline) var(--md-sys-color-on-surface);
 }
 
 .tab-search-result:focus-visible {
@@ -871,6 +881,7 @@ button {
   column-gap: var(--space-2);
   min-width: 0;
   padding: var(--space-1) var(--space-2);
+  border-radius: var(--md-sys-shape-corner-extra-small);
   background: var(--md-sys-color-surface-container-lowest);
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-body-small-size);
@@ -1205,8 +1216,16 @@ body.tab-dragging * {
   border: 0;
 }
 
+/* The controls show while the image is selected, and under the mouse where
+   there is one (touch screens only select). */
 .note-image:focus-within :is(.note-image-delete, .note-image-resize) {
   visibility: visible;
+}
+
+@media (any-hover: hover) {
+  .note-image:hover :is(.note-image-delete, .note-image-resize) {
+    visibility: visible;
+  }
 }
 
 .note-image-delete {
@@ -1745,6 +1764,121 @@ body.image-resizing * {
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-body-small-size);
   line-height: var(--md-sys-typescale-prose-line-height);
+}
+
+/* Settings (ui/settings.js). Colors are M3 roles only, so a theme that sets
+   the roles restyles it. */
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-heading {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: var(--md-sys-typescale-label-large-weight);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  line-height: var(--md-sys-typescale-label-large-line-height);
+}
+
+.settings-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  cursor: pointer;
+}
+
+.settings-toggle[data-disabled="true"] {
+  cursor: default;
+}
+
+.settings-toggle[data-disabled="true"] .settings-toggle-copy {
+  opacity: var(--md-sys-state-disabled-opacity);
+}
+
+.settings-toggle-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.settings-toggle-label {
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-large-size);
+  line-height: var(--md-sys-typescale-body-large-line-height);
+}
+
+.settings-toggle-note {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: var(--md-sys-typescale-prose-line-height);
+}
+
+/* M3 switch on a checkbox: the handle grows and moves right when on. */
+.settings-switch {
+  --switch-inner: calc(var(--md-sys-size-switch-track-height) - 2 * var(--md-sys-size-switch-outline));
+  position: relative;
+  flex: none;
+  width: var(--md-sys-size-switch-track-width);
+  height: var(--md-sys-size-switch-track-height);
+  margin: 0;
+  border: var(--md-sys-size-switch-outline) solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-surface-container-highest);
+  cursor: pointer;
+  appearance: none;
+  transition:
+    background var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+.settings-switch::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc((var(--switch-inner) - var(--md-sys-size-switch-handle)) / 2);
+  width: var(--md-sys-size-switch-handle);
+  height: var(--md-sys-size-switch-handle);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-outline);
+  transform: translateY(-50%);
+  transition:
+    left var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    width var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    height var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    background var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+.settings-switch:checked {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary);
+}
+
+.settings-switch:checked::before {
+  left: calc(
+    var(--md-sys-size-switch-track-width) - 2 * var(--md-sys-size-switch-outline)
+    - (var(--switch-inner) - var(--md-sys-size-switch-handle-selected)) / 2
+    - var(--md-sys-size-switch-handle-selected)
+  );
+  width: var(--md-sys-size-switch-handle-selected);
+  height: var(--md-sys-size-switch-handle-selected);
+  background: var(--md-sys-color-on-primary);
+}
+
+.settings-switch:disabled {
+  opacity: var(--md-sys-state-disabled-opacity);
+  cursor: default;
+}
+
+.settings-switch:focus-visible {
+  outline: var(--md-sys-state-focus-indicator-thickness) solid var(--md-sys-state-focus-indicator-color);
+  outline-offset: var(--md-sys-state-focus-indicator-outer-offset);
 }
 
 /* Save location */

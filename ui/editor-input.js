@@ -3,15 +3,22 @@
  * 何を直すかの判断は lib/yaml-list.js と lib/yaml-colon.js が持ち、ここは
  * Monaco のキー割り当てとイベントにつなぐだけ。
  *
- * Classic script, after lib/yaml-list.js and lib/yaml-colon.js.
- * Exposes NT.editorInput.install(editor, monaco, { isReadOnly }).
+ * 設定の「入力の自動変換」（getSettings().autoConvert）がオフなら、「：」「ー」の
+ * 変換、引用符付きキーへの変換と戻し、変換中の文字の確定をすべてしない。
+ * 「半角の『:』も変換する」（halfWidthColon）がオンなら、半角の「:」も直す。
+ *
+ * Classic script, after lib/yaml-list.js, lib/yaml-colon.js and lib/settings.js.
+ * Exposes NT.editorInput.install(editor, monaco, { isReadOnly, getSettings }).
  */
 (function (root) {
   "use strict";
 
   const NT = (root.NT = root.NT || {});
 
-  function install(editor, monaco, { isReadOnly }) {
+  function install(editor, monaco, { isReadOnly, getSettings }) {
+    const converts = () => getSettings().autoConvert;
+    const convertsHalfWidth = () => NT.settingsModel.convertsHalfWidth(getSettings());
+
     installYamlListKeys();
     installYamlColonAssist();
 
@@ -120,7 +127,10 @@
       const SPACES = new Set([" ", "　"]);
 
       const editFor = (line, column) =>
-        NT.yamlColon.colonEdit(line, column) || NT.yamlColon.dashEdit(line, column);
+        converts()
+          ? NT.yamlColon.colonEdit(line, column, { halfWidth: convertsHalfWidth() }) ||
+            NT.yamlColon.dashEdit(line, column)
+          : null;
 
       const convert = () => {
         if (converting || isReadOnly()) return;
@@ -200,7 +210,9 @@
         if (composing) return;
         if (text.length === 1 && SPACES.has(text) && absorbSpace()) return;
         lastConversion = null;
-        if ([...text].some((char) => TRIGGERS.has(char))) convert();
+        if ([...text].some((char) => TRIGGERS.has(char) || (char === ":" && convertsHalfWidth()))) {
+          convert();
+        }
       });
       editor.onDidCompositionEnd(() => {
         composing = false;
@@ -242,7 +254,7 @@
       editor.getContainerDomNode().addEventListener(
         "compositionupdate",
         (event) => {
-          if (isReadOnly()) return;
+          if (isReadOnly() || !converts()) return;
           const textarea = event.target;
           const data = event.data ?? "";
           const recentEcho = echo && !echo.seen && performance.now() - echo.at < ECHO_WINDOW_MS;
@@ -294,7 +306,7 @@
         const selection = selections[0];
         let quote = false;
         let unquote = false;
-        if (model && selections.length === 1 && selection.isEmpty()) {
+        if (model && selections.length === 1 && selection.isEmpty() && converts()) {
           const line = model.getLineContent(selection.positionLineNumber);
           const before = line.slice(0, selection.positionColumn - 1);
           const atEnd = !line.slice(selection.positionColumn - 1).trim();
@@ -307,6 +319,8 @@
       editor.onDidChangeCursorSelection(update);
       editor.onDidChangeModelContent(update);
       editor.onDidChangeModel(update);
+      // 設定の画面から戻ったとき（自動変換を切り替えたあと）に読み直す
+      editor.onDidFocusEditorText(update);
 
       editor.addCommand(
         monaco.KeyCode.Enter,

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Sympl",
   "short_name": "Sympl",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "YAML で書くシンプルなノート。アイコンでサイドパネルに開き、タブでも開ける。構文チェックと手元のフォルダへの保存に対応。",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "unlimitedStorage", "nativeMessaging", "sidePanel", "contextMenus"],
