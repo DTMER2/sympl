@@ -8,6 +8,8 @@
  * Monaco is created later than the search, so the editor calls
  * attachEditor() from createEditor.
  *
+ * A jump (↑↓, Enter, a click on a result) keeps the result panel open; it
+ * closes with Esc, ⌘F in the search, a click outside it, or its button.
  * Keys in the search box: ↑↓ jump to the previous / next match at once and
  * start "choosing a result" (data-browsing on the form, no text cursor
  * shown). While choosing, ← → change the tab of results and jump to its first
@@ -249,8 +251,7 @@
       if (groups.length < 2) return false;
       const current = groups.findIndex(({ tab }) => tab.id === tabSearchResultTabId);
       const index = (Math.max(0, current) + direction + groups.length) % groups.length;
-      selectTabSearchMatch(groups[index].start, { keepPanelOpen: true });
-      setBrowsing(true);
+      browseTo(groups[index].start);
       selectTabSearchResultTab(index);
       return true;
     }
@@ -314,12 +315,22 @@
       tabSearchDecorations.set(decorations);
     }
 
-    function moveTabSearch(direction, { keepPanelOpen = false } = {}) {
+    // 一致へ飛び、一覧は開いたままにする（↑↓・Enter・結果のクリック）。
+    // 検索欄にいれば結果を選んでいる状態に入り、続けて ← → や ↑↓ が使える
+    function browseTo(index) {
+      selectTabSearchMatch(index, { keepPanelOpen: true });
+      if (tabSearchIndex >= 0 && document.activeElement === els.tabSearchInput) setBrowsing(true);
+    }
+
+    function stepBrowse(direction, { open = true } = {}) {
       if (!deps.getEditor()) return;
       refreshTabSearch();
       const total = tabSearchMatches.length;
       if (!total) return;
-      selectTabSearchMatch(logic.stepIndex(tabSearchIndex, total, direction), { keepPanelOpen });
+      const index = logic.stepIndex(tabSearchIndex, total, direction);
+      // Enter と前後のボタンは、閉じた一覧を開かない
+      if (open || tabSearchPanelOpen) browseTo(index);
+      else selectTabSearchMatch(index);
     }
 
     function selectTabSearchMatch(index, { keepPanelOpen = false } = {}) {
@@ -473,9 +484,9 @@
       }, true);
       els.tabSearch.addEventListener("submit", (event) => {
         event.preventDefault();
-        moveTabSearch(1);
+        stepBrowse(1, { open: false });
       });
-      els.tabSearchPrev.addEventListener("click", () => moveTabSearch(-1));
+      els.tabSearchPrev.addEventListener("click", () => stepBrowse(-1, { open: false }));
       els.tabSearchResultTabs.addEventListener("click", (event) => {
         const target = event.target;
         if (!(target instanceof Element)) return;
@@ -500,7 +511,7 @@
         const target = event.target;
         if (!(target instanceof Element)) return;
         const result = target.closest("button[data-result-index]");
-        if (result) selectTabSearchMatch(Number(result.dataset.resultIndex));
+        if (result) browseTo(Number(result.dataset.resultIndex));
       });
       for (const [button, direction] of [[els.tabSearchPagePrev, -1], [els.tabSearchPageNext, 1]]) {
         button.addEventListener("click", () => {
@@ -519,11 +530,10 @@
           setTabSearchOpen(false);
         } else if (event.key === "Enter" && onInput) {
           event.preventDefault();
-          moveTabSearch(event.shiftKey ? -1 : 1);
+          stepBrowse(event.shiftKey ? -1 : 1, { open: false });
         } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && onInput && noAltMod(event)) {
           event.preventDefault();
-          moveTabSearch(event.key === "ArrowDown" ? 1 : -1, { keepPanelOpen: true });
-          if (tabSearchIndex >= 0) setBrowsing(true);
+          stepBrowse(event.key === "ArrowDown" ? 1 : -1);
         } else if (
           (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
           plain &&
