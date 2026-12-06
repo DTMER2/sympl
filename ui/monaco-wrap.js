@@ -17,8 +17,7 @@
  *    from the line's start to the cursor; if they are on different rows of a
  *    wrapped line it gives up positioning it, and the textarea, showing the
  *    whole line, stays at the start of the cursor's row on top of the text.
- *    The visible part is cut to the cursor's row instead (start and end),
- *    whichever row of the wrapped line the cursor is on.
+ *    The visible textarea is clipped to the cursor's visual row.
  *
  * Classic script, after lib/yaml-wrap.js. Exposes NT.monacoWrap.install.
  */
@@ -181,15 +180,18 @@
         const end = this.endPosition;
         if (!start || !end || start.lineNumber === end.lineNumber) return;
         const viewModel = this._context.viewModel;
-        // Keep only the cursor's row: the textarea is drawn on that row, so
-        // the text shown in it must start and end there too
-        const row =
-          viewModel.getPrimaryCursorState?.()?.viewState?.position?.lineNumber ?? end.lineNumber;
-        const Position = start.constructor;
-        const rowStart =
-          start.lineNumber < row ? new Position(row, viewModel.getLineMinColumn(row)) : start;
-        const rowEnd =
-          end.lineNumber > row ? new Position(row, viewModel.getLineMaxColumn(row)) : end;
+        const row = viewModel.getPrimaryCursorState?.()?.viewState?.position?.lineNumber
+          ?? end.lineNumber;
+        if (row < start.lineNumber || row > end.lineNumber) return;
+        const rowStart = row === start.lineNumber
+          ? start
+          : new start.constructor(row, viewModel.getLineMinColumn(row));
+        const rowEnd = row === end.lineNumber
+          ? end
+          : new end.constructor(row, viewModel.getLineMaxColumn(row));
+        const visibleStart = visibleRangeProvider.visibleRangeForPosition(rowStart);
+        const visibleEnd = visibleRangeProvider.visibleRangeForPosition(rowEnd);
+        if (!visibleStart || !visibleEnd) return;
         const modelStart = viewModel.coordinatesConverter.convertViewPositionToModelPosition(start);
         const modelRowStart = viewModel.coordinatesConverter.convertViewPositionToModelPosition(rowStart);
         const skipped = viewModel.model.getValueInRange({
@@ -202,8 +204,8 @@
         this.widthOfHiddenLineTextBefore = this.__ntHiddenWidth + textWidth(skipped, fontInfo);
         this.startPosition = rowStart;
         this.endPosition = rowEnd;
-        this.visibleTextareaStart = visibleRangeProvider.visibleRangeForPosition(rowStart);
-        this.visibleTextareaEnd = visibleRangeProvider.visibleRangeForPosition(rowEnd);
+        this.visibleTextareaStart = visibleStart;
+        this.visibleTextareaEnd = visibleEnd;
       } catch (error) {
         report(error);
       }

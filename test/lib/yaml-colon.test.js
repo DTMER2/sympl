@@ -7,6 +7,16 @@ const { colonEdit } = require("../../lib/yaml-colon.js");
 // column is 1-based and sits just after the typed "："
 const typed = (line) => colonEdit(line, line.length + 1);
 
+test("half-width colon conversion is opt-in and leaves URL separators alone", () => {
+  assert.deepEqual(colonEdit("定義:", 4, { halfWidth: true }), {
+    startColumn: 3, endColumn: 4, text: ": ",
+  });
+  assert.equal(colonEdit("定義:", 4), null);
+  assert.equal(colonEdit("https://example.com", 7, { halfWidth: true }), null);
+  assert.equal(colonEdit("https:", 7, { halfWidth: true }), null);
+  assert.equal(colonEdit("定義: ", 4, { halfWidth: true }), null);
+});
+
 test("a full-width colon after a key becomes ': '", () => {
   assert.deepEqual(typed("定義："), { startColumn: 3, endColumn: 4, text: ": " });
   assert.deepEqual(typed("    アンジオテンシン2："), {

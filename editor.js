@@ -5,6 +5,7 @@
   const VALIDATION_OWNER = "yaml-notes";
   const YAML_LANGUAGE_ID = "yaml-notes";
   const RAIL_PREF_KEY = "yamlNotes.railCollapsed";
+  const SETTINGS_KEY = "yamlNotes.settings";
   const IMAGE_DB_NAME = "yamlNotesImages";
   const IMAGE_STORE_NAME = "images";
   const IMAGE_MAX_DIMENSION = 2000;
@@ -42,6 +43,7 @@
     lockDialog: $("lock-dialog"),
     lockReload: $("lock-reload"),
     openHelp: $("open-help"),
+    openSettings: $("open-settings"),
     docLayout: $("doc-layout"),
     noDoc: $("no-doc"),
     noDocTitle: $("no-doc-title"),
@@ -96,6 +98,14 @@
     renameInput: $("rename-input"),
     helpDialog: $("help-dialog"),
     locationDialog: $("location-dialog"),
+    settingsDialog: $("settings-dialog"),
+    settingColonAssist: $("setting-colon-assist"),
+    settingColonHalfWidth: $("setting-colon-half-width"),
+    settingColonHalfWidthRow: $("colon-half-width-row"),
+    settingBackground: $("setting-background"),
+    settingText: $("setting-text"),
+    resetBackground: $("reset-background"),
+    resetText: $("reset-text"),
     locationForm: $("location-form"),
     locationNameField: $("location-name-field"),
     locationName: $("location-name"),
@@ -199,6 +209,157 @@
     // 設定を読めなくても初期状態で動作する
     NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
   }
+
+  /* ---------- Settings ---------- */
+
+  // 空文字はテーマの既定色（ライト／ダーク）に従う
+  const DEFAULT_SETTINGS = Object.freeze({
+    colonAssist: true,
+    colonHalfWidth: false,
+    backgroundColor: "",
+    textColor: "",
+  });
+  // 配色を設定したときに作業領域で上書きする M3 カラーロール
+  const APPEARANCE_ROLES = Object.freeze([
+    "surface",
+    "surface-container-lowest",
+    "surface-container-low",
+    "surface-container",
+    "surface-container-high",
+    "surface-container-highest",
+    "on-surface",
+    "on-surface-variant",
+    "primary",
+    "on-primary",
+    "secondary",
+    "on-secondary",
+    "tertiary",
+    "on-tertiary",
+    "primary-container",
+    "on-primary-container",
+    "secondary-container",
+    "on-secondary-container",
+    "tertiary-container",
+    "on-tertiary-container",
+    "outline",
+    "outline-variant",
+  ]);
+  const settings = { ...DEFAULT_SETTINGS };
+
+  function hexColor(value) {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim();
+    return /^#[0-9a-f]{6}$/i.test(trimmed) ? trimmed.toLowerCase() : "";
+  }
+
+  function mixHex(foreground, background, ratio) {
+    const parse = (hex) => {
+      const match = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+      if (!match) return null;
+      const value = parseInt(match[1], 16);
+      return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+    };
+    const fg = parse(foreground);
+    const bg = parse(background);
+    if (!fg || !bg) return foreground;
+
+    const channel = (index) =>
+      Math.round(fg[index] * ratio + bg[index] * (1 - ratio));
+    return `#${[0, 1, 2]
+      .map((index) => channel(index).toString(16).padStart(2, "0"))
+      .join("")}`;
+  }
+
+
+  function loadSettings() {
+    try {
+      const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
+      if (!raw) return;
+      const stored = JSON.parse(raw);
+      if (!stored || typeof stored !== "object") return;
+      settings.colonAssist = stored.colonAssist !== false;
+      settings.colonHalfWidth = stored.colonHalfWidth === true;
+      settings.backgroundColor = hexColor(stored.backgroundColor);
+      settings.textColor = hexColor(stored.textColor);
+    } catch (error) {
+      // 壊れた設定は既定値で動かす
+      NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
+    }
+  }
+
+  function saveSettings() {
+    try {
+      globalThis.localStorage?.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (error) {
+      NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
+    }
+  }
+
+  // CSS 側のエディタ配色（.editor-sheet）と Monaco のテーマへ反映する。
+  // 作業領域（ヘッダー・タブ・本文・ステータス）の文字色も合わせる
+  function applyAppearance() {
+    const root = document.documentElement;
+    const workspace = els.workspace;
+    const styles = getComputedStyle(root);
+    const baseBackground =
+      hexColor(styles.getPropertyValue("--md-sys-color-surface-container-lowest")) ||
+      "#ffffff";
+    const baseForeground =
+      hexColor(styles.getPropertyValue("--md-sys-color-on-surface")) ||
+      "#1c1c1c";
+    const background = settings.backgroundColor;
+    const foreground = settings.textColor;
+
+    if (background) root.style.setProperty("--nt-editor-bg", background);
+    else root.style.removeProperty("--nt-editor-bg");
+    if (foreground) root.style.setProperty("--nt-editor-fg", foreground);
+    else root.style.removeProperty("--nt-editor-fg");
+
+    // 背景色・文字色から作業領域の M3 ロールを作り直す。タブやボタンの
+    // primary が元テーマのままだと、明るい背景に明るい文字が乗って読めなくなる
+    for (const role of APPEARANCE_ROLES) {
+      workspace.style.removeProperty(`--md-sys-color-${role}`);
+    }
+
+    if (background || foreground) {
+      const bg = background || baseBackground;
+      const fg = foreground || baseForeground;
+      const mix = (ratio) => mixHex(fg, bg, ratio);
+      const palette = {
+        surface: bg,
+        "surface-container-lowest": bg,
+        "surface-container-low": mix(0.05),
+        "surface-container": mix(0.07),
+        "surface-container-high": mix(0.09),
+        "surface-container-highest": mix(0.12),
+        "on-surface": fg,
+        "on-surface-variant": mix(0.7),
+        primary: mix(0.78),
+        "on-primary": bg,
+        secondary: mix(0.72),
+        "on-secondary": bg,
+        tertiary: mix(0.78),
+        "on-tertiary": bg,
+        "primary-container": mix(0.12),
+        "on-primary-container": fg,
+        "secondary-container": mix(0.16),
+        "on-secondary-container": fg,
+        "tertiary-container": mix(0.12),
+        "on-tertiary-container": fg,
+        outline: mix(0.5),
+        "outline-variant": mix(0.24),
+      };
+
+      for (const [role, value] of Object.entries(palette)) {
+        workspace.style.setProperty(`--md-sys-color-${role}`, value);
+      }
+    }
+
+    updateTheme();
+  }
+
+  loadSettings();
+  applyAppearance();
 
   /* ---------- Helpers ---------- */
 
@@ -1293,43 +1454,87 @@
     if (files.length === 0) return;
 
     const model = editor.getModel();
-    if (!model || !currentModelTabId) return;
+    if (!model || !currentModelTabId || readOnlyMode) return;
 
     event.preventDefault();
     event.stopPropagation();
     runInBackground(
-      insertPastedImages(files, { tabId: currentModelTabId, model }),
+      insertImages(files, { tabId: currentModelTabId, model }),
       "editor.images"
     );
   }
 
-  async function insertPastedImages(files, context) {
+  function draggedImageUrl(transfer) {
+    const template = document.createElement("template");
+    template.innerHTML = transfer.getData("text/html");
+    const source = template.content.querySelector("img")?.getAttribute("src");
+    const uri = transfer.getData("text/uri-list").split(/\r?\n/).find(
+      (line) => line && !line.startsWith("#")
+    );
     try {
+      const url = new URL(source || uri || transfer.getData("text/plain"));
+      if (url.protocol === "data:" && /^data:image\//i.test(url.href)) return url;
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
+      if (source || /\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(url.pathname)) return url;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function handleImageDrop(event) {
+    const transfer = event.dataTransfer;
+    const model = editor?.getModel();
+    if (!transfer || !model || !currentModelTabId) return;
+    const files = [...transfer.files].filter((file) => file.type.startsWith("image/"));
+    const url = files.length ? null : draggedImageUrl(transfer);
+    if (!files.length && !url) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (readOnlyMode) return;
+    const position = editor.getTargetAtClientPoint(event.clientX, event.clientY)?.position;
+    const context = { tabId: currentModelTabId, model };
+    const line = position?.lineNumber ?? editor.getPosition()?.lineNumber ?? 1;
+    const anchor = model.deltaDecorations([], [{
+      range: new monaco.Range(line, 1, line, 1),
+      options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges },
+    }]);
+    runInBackground(
+      insertImages(files, context, { url, anchor }).finally(() => {
+        if (!model.isDisposed()) model.deltaDecorations(anchor, []);
+      }),
+      "editor.images"
+    );
+  }
+
+  async function insertImages(files, { model, tabId }, { url, anchor } = {}) {
+    const canInsert = () => !readOnlyMode && !model.isDisposed() &&
+      editor?.getModel() === model && currentModelTabId === tabId;
+    try {
+      if (url) {
+        const response = await fetch(url, {
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!response.ok) throw new Error("Image download failed");
+        const blob = await response.blob();
+        if (!blob.type.startsWith("image/")) throw new Error("Expected image content");
+        files = [blob];
+      }
       const prepared = [];
       for (const file of files) {
+        if (!canInsert()) return;
         prepared.push(await prepareImageFile(file));
       }
-      if (prepared.length === 0) return;
+      if (prepared.length === 0 || !canInsert()) return;
 
-      const model = context?.model;
-      if (
-        !model ||
-        model.isDisposed?.() ||
-        !monaco ||
-        !editor ||
-        editor.getModel() !== model ||
-        currentModelTabId !== context?.tabId ||
-        readOnlyMode
-      ) {
-        return;
-      }
-
-      const position = editor.getPosition() ?? {
-        lineNumber: 1,
-        column: 1,
-      };
+      const position = anchor
+        ? model.getDecorationRange(anchor[0])?.getStartPosition()
+        : editor.getPosition();
       const lineNumber = Math.min(
-        Math.max(position.lineNumber, 1),
+        Math.max(position?.lineNumber ?? 1, 1),
         model.getLineCount()
       );
 
@@ -1340,7 +1545,7 @@
       const text = `${markerLines.join("\n")}\n`;
 
       editor.pushUndoStop();
-      const inserted = editor.executeEdits("paste-image", [
+      const inserted = editor.executeEdits("insert-image", [
         {
           range: new monaco.Range(lineNumber, 1, lineNumber, 1),
           text,
@@ -1362,7 +1567,7 @@
       NT.reportError(NT.toAppError(error, "STORAGE_WRITE", "editor.images"), {
         level: "warn",
       });
-      showSnackbar("画像を貼り付けられませんでした。");
+      showSnackbar("画像を挿入できませんでした。");
     }
   }
 
@@ -2350,9 +2555,7 @@
     const group = tabSearchSnapshot.groups[index];
     if (!group) return;
     if (tabSearchResultTabId !== group.tab.id) {
-      tabSearchResultTabId = group.tab.id;
-      tabSearchPage = 0;
-      renderTabSearchPanel();
+      selectTabSearchMatch(group.start, { keepPanelOpen: true, restoreInputFocus: false });
     }
     const button = els.tabSearchResultTabs.children[index];
     if (focus) button.focus();
@@ -2446,7 +2649,7 @@
     tabSearchDecorations.set(decorations);
   }
 
-  function moveTabSearch(direction, { keepPanelOpen = false } = {}) {
+  function moveTabSearch(direction, options) {
     if (!editor) return;
     refreshTabSearch();
     const total = tabSearchMatches.length;
@@ -2454,10 +2657,14 @@
     const index = tabSearchIndex < 0
       ? (direction > 0 ? 0 : total - 1)
       : (tabSearchIndex + direction + total) % total;
-    selectTabSearchMatch(index, { keepPanelOpen });
+    selectTabSearchMatch(index, options);
   }
 
-  function selectTabSearchMatch(index, { keepPanelOpen = false } = {}) {
+  function focusCurrentTabSearchResult() {
+    els.tabSearchResults.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
+  }
+
+  function selectTabSearchMatch(index, { keepPanelOpen = false, restoreInputFocus = true } = {}) {
     const match = tabSearchMatches[index];
     if (!editor || !match) return;
     const { tabId } = match;
@@ -2468,7 +2675,9 @@
     tabSearchResultTabId = tabId;
     const group = tabSearchSnapshot.groups.find(({ tab }) => tab.id === tabId);
     tabSearchPage = Math.floor((index - group.start) / TAB_SEARCH_PAGE_SIZE);
-    if (els.tabSearchPanel.contains(document.activeElement)) els.tabSearchInput.focus();
+    if (restoreInputFocus && els.tabSearchPanel.contains(document.activeElement)) {
+      els.tabSearchInput.focus();
+    }
     tabSearchPanelOpen = keepPanelOpen;
     renderTabSearchCount();
     editor.revealRangeInCenter(range);
@@ -3648,6 +3857,37 @@
     els.helpDialog.showModal();
   }
 
+  function updateColonControls() {
+    if (!els.settingColonHalfWidth) return;
+    els.settingColonHalfWidth.disabled = !settings.colonAssist;
+    els.settingColonHalfWidthRow.dataset.disabled = String(
+      !settings.colonAssist
+    );
+  }
+
+  function renderSettings() {
+    const styles = getComputedStyle(document.documentElement);
+    els.settingColonAssist.checked = settings.colonAssist;
+    els.settingColonHalfWidth.checked = settings.colonHalfWidth;
+    updateColonControls();
+    els.settingBackground.value =
+      settings.backgroundColor ||
+      hexColor(styles.getPropertyValue("--md-sys-color-surface-container-lowest")) ||
+      "#ffffff";
+    els.settingText.value =
+      settings.textColor ||
+      hexColor(styles.getPropertyValue("--md-sys-color-on-surface")) ||
+      "#1c1c1c";
+    els.resetBackground.disabled = !settings.backgroundColor;
+    els.resetText.disabled = !settings.textColor;
+  }
+
+  function openSettings() {
+    closeMenu({ restoreFocus: false });
+    renderSettings();
+    els.settingsDialog.showModal();
+  }
+
   /* ---------- Snackbar ---------- */
 
   function showSnackbar(message, actionLabel = "", action = null, duration = 7000) {
@@ -3740,11 +3980,48 @@
   }
 
   // Monaco の色は tokens.css の M3 color roles から作る。配色は表示中の
-  // スキーム（ライト／ダーク）の値を読むので、切り替えのたびに作り直す
+  // スキーム（ライト／ダーク）の値を読むので、切り替えのたびに作り直す。
+  // エディタの背景色・文字色が設定されていれば、その 2 色から階調を作る
   function defineThemes() {
     const styles = getComputedStyle(document.documentElement);
-    const readRole = (role) =>
-      styles.getPropertyValue(`--md-sys-color-${role}`);
+    const baseRole = (role) =>
+      styles.getPropertyValue(`--md-sys-color-${role}`).trim();
+    const background = settings.backgroundColor;
+    const foreground = settings.textColor;
+
+    let readRole = baseRole;
+    if (background || foreground) {
+      const bg = background || baseRole("surface-container-lowest");
+      const fg = foreground || baseRole("on-surface");
+      const mix = (ratio) => mixHex(fg, bg, ratio);
+      readRole = (role) => {
+        switch (role) {
+          case "surface-container-lowest":
+            return bg;
+          case "on-surface":
+            return fg;
+          case "on-surface-variant":
+            return mix(0.7);
+          case "outline-variant":
+            return mix(0.24);
+          case "primary":
+          case "secondary":
+          case "tertiary":
+            return mix(0.78);
+          case "secondary-container":
+            return mix(0.16);
+          case "primary-container":
+            return mix(0.12);
+          case "surface-container-low":
+            return mix(0.05);
+          case "surface-container":
+            return mix(0.07);
+          default:
+            return baseRole(role);
+        }
+      };
+    }
+
     monaco.editor.defineTheme(
       preferredTheme(),
       NT.ui.monacoTheme(readRole, { dark: darkQuery.matches })
@@ -4046,7 +4323,8 @@
     const SPACES = new Set([" ", "　"]);
 
     const editFor = (line, column) =>
-      NT.yamlColon.colonEdit(line, column) || NT.yamlColon.dashEdit(line, column);
+      (settings.colonAssist && NT.yamlColon.colonEdit(line, column, { halfWidth: settings.colonHalfWidth })) ||
+      NT.yamlColon.dashEdit(line, column);
 
     const convert = () => {
       if (converting || readOnlyMode) return;
@@ -4126,7 +4404,8 @@
       if (composing) return;
       if (text.length === 1 && SPACES.has(text) && absorbSpace()) return;
       lastConversion = null;
-      if ([...text].some((char) => TRIGGERS.has(char))) convert();
+      if ([...text].some((char) => TRIGGERS.has(char)) ||
+          (settings.colonAssist && settings.colonHalfWidth && text.includes(":"))) convert();
     });
     editor.onDidCompositionEnd(() => {
       composing = false;
@@ -4382,6 +4661,40 @@
     els.drawerClose.addEventListener("click", () => closeDrawer());
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
+    els.openSettings.addEventListener("click", openSettings);
+    els.settingColonAssist.addEventListener("change", () => {
+      settings.colonAssist = els.settingColonAssist.checked;
+      updateColonControls();
+      saveSettings();
+    });
+    els.settingColonHalfWidth.addEventListener("change", () => {
+      settings.colonHalfWidth = els.settingColonHalfWidth.checked;
+      saveSettings();
+    });
+    els.settingBackground.addEventListener("input", () => {
+      settings.backgroundColor = hexColor(els.settingBackground.value);
+      els.resetBackground.disabled = !settings.backgroundColor;
+      saveSettings();
+      applyAppearance();
+    });
+    els.settingText.addEventListener("input", () => {
+      settings.textColor = hexColor(els.settingText.value);
+      els.resetText.disabled = !settings.textColor;
+      saveSettings();
+      applyAppearance();
+    });
+    els.resetBackground.addEventListener("click", () => {
+      settings.backgroundColor = "";
+      saveSettings();
+      applyAppearance();
+      renderSettings();
+    });
+    els.resetText.addEventListener("click", () => {
+      settings.textColor = "";
+      saveSettings();
+      applyAppearance();
+      renderSettings();
+    });
     els.reloadPage.addEventListener("click", () => location.reload());
     els.vaultStatus.addEventListener("click", openSaveDetails);
     els.saveDetailsChange.addEventListener("click", () => {
@@ -4441,7 +4754,12 @@
       const target = event.target;
       if (!(target instanceof Element)) return;
       const result = target.closest("button[data-result-index]");
-      if (result) selectTabSearchMatch(Number(result.dataset.resultIndex));
+      if (!result) return;
+      selectTabSearchMatch(Number(result.dataset.resultIndex), {
+        keepPanelOpen: true,
+        restoreInputFocus: false,
+      });
+      focusCurrentTabSearchResult();
     });
     for (const [button, direction] of [[els.tabSearchPagePrev, -1], [els.tabSearchPageNext, 1]]) {
       button.addEventListener("click", () => {
@@ -4452,6 +4770,7 @@
     }
     els.tabSearch.addEventListener("keydown", (event) => {
       if (isImeKey(event)) return;
+      const onResult = event.target instanceof Element && event.target.closest(".tab-search-result");
       if (event.key === "Escape") {
         event.preventDefault();
         setTabSearchOpen(false);
@@ -4460,25 +4779,29 @@
         moveTabSearch(event.shiftKey ? -1 : 1);
       } else if (
         (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-        event.target === els.tabSearchInput &&
+        (event.target === els.tabSearchInput || onResult) &&
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey
       ) {
         event.preventDefault();
-        moveTabSearch(event.key === "ArrowDown" ? 1 : -1, { keepPanelOpen: true });
+        moveTabSearch(event.key === "ArrowDown" ? 1 : -1, {
+          keepPanelOpen: true,
+          restoreInputFocus: false,
+        });
+        focusCurrentTabSearchResult();
       } else if (
         // 検索欄では ← / → は文字カーソルを動かす。結果の行にいるときだけタブを替える
         (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        event.target instanceof Element &&
-        event.target.closest(".tab-search-result")
+        !event.shiftKey &&
+        onResult
       ) {
         if (stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1)) {
           event.preventDefault();
-          els.tabSearchResults.querySelector(".tab-search-result")?.focus();
+          focusCurrentTabSearchResult();
         }
       }
     });
@@ -4592,6 +4915,13 @@
     });
 
     els.editorHost.addEventListener("paste", handleImagePaste, true);
+    els.editorHost.addEventListener("dragover", (event) => {
+      const types = event.dataTransfer?.types ?? [];
+      if (readOnlyMode || !types.some((type) =>
+        ["Files", "text/html", "text/uri-list"].includes(type))) return;
+      event.preventDefault();
+    });
+    els.editorHost.addEventListener("drop", handleImageDrop, true);
 
     els.imagePreviewDialog.addEventListener("click", (event) => {
       if (event.target === els.imagePreviewDialog) {
@@ -4682,10 +5012,10 @@
       applyView();
     });
 
-    darkQuery.addEventListener("change", updateTheme);
+    darkQuery.addEventListener("change", applyAppearance);
   }
 
-  // ⌘F / Ctrl+F は Monaco の検索ではなく、ヘッダーのタブ検索を開く
+  // ⌘F / Ctrl+F でヘッダーのタブ検索を切り替える
   function handleFindShortcut(event) {
     if (event.defaultPrevented || event.isComposing) return;
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
@@ -4697,17 +5027,12 @@
 
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat) return;
 
     if (compactQuery.matches && isDrawerOpen()) {
       closeDrawer({ restoreFocus: false });
     }
-    if (els.tabSearch.inert) {
-      setTabSearchOpen(true);
-    } else {
-      els.tabSearchInput.focus();
-      els.tabSearchInput.select();
-      if (els.tabSearchInput.value) setTabSearchPanelOpen(true);
-    }
+    setTabSearchOpen(els.tabSearch.inert);
   }
 
   // Chrome のメニューに奪われない範囲で ⌘Y / Ctrl+Y をやり直しに割り当てる
