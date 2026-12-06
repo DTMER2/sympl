@@ -17,14 +17,20 @@ test("list items align to the item's text or its value", () => {
   assert.equal(hangingIndent("    - 定義: 本文"), 12);
 });
 
-test("lines without a value keep Monaco's own indent", () => {
-  assert.equal(hangingIndent("弛緩出血:"), -1);
-  assert.equal(hangingIndent("    key:   "), -1);
+test("lines without a value continue at their own text", () => {
+  assert.equal(hangingIndent("    重症妊娠高血圧症候群の妊婦に起こる痙攣"), 4);
+  assert.equal(hangingIndent("plain text without colon"), 0);
+  assert.equal(hangingIndent("弛緩出血:"), 0);
+  assert.equal(hangingIndent("    key:   "), 4);
+  assert.equal(hangingIndent("key: # comment"), 0);
+  assert.deepEqual(valuePrefix("  本文"), { lead: "  ", key: "", sep: "" });
+});
+
+test("comments and blank lines keep Monaco's own indent", () => {
   assert.equal(hangingIndent("# comment: not a key"), -1);
-  assert.equal(hangingIndent("key: # comment"), -1);
-  assert.equal(hangingIndent("plain text without colon"), -1);
+  assert.equal(hangingIndent("    # 字下げしたコメント"), -1);
   assert.equal(hangingIndent(""), -1);
-  assert.equal(hangingIndent("- "), -1);
+  assert.equal(hangingIndent("    "), -1);
 });
 
 test("the first ': ' separates; '://' inside a value does not", () => {
@@ -51,7 +57,7 @@ test("valuePrefix splits the text in front of the value", () => {
   assert.deepEqual(valuePrefix("  - a:  b"), { lead: "  - ", key: "a", sep: ":  " });
   assert.deepEqual(valuePrefix('"a: b": c'), { lead: "", key: '"a: b"', sep: ": " });
   assert.deepEqual(valuePrefix("    - 本文"), { lead: "    - ", key: "", sep: "" });
-  assert.equal(valuePrefix("key:"), null);
+  assert.deepEqual(valuePrefix("key:"), { lead: "", key: "", sep: "" });
 });
 
 test("a described key continues under its description, its opening quote not counted", () => {
@@ -68,7 +74,7 @@ test("a described key continues under its description, its opening quote not cou
   assert.equal(hangingIndent('    - "項目: 説明":'), 12);
 });
 
-test("other quoted keys without a value stay without a hanging indent", () => {
-  assert.equal(hangingIndent('"a:b":'), -1); // quoteKeyEdit does not make this one
-  assert.equal(hangingIndent("'a: b':"), -1);
+test("other quoted keys without a value continue at their own text", () => {
+  assert.equal(hangingIndent('    "a:b":'), 4); // quoteKeyEdit does not make this one
+  assert.equal(hangingIndent("'a: b':"), 0);
 });
