@@ -919,6 +919,24 @@ button {
   color: var(--nt-color-search-on-match);
 }
 
+/* A described key ("a: b":, ui/described-key.js), on a line not being
+   edited: the quotes take no room, ": " is faint like the ":" after a key and
+   the description reads as a value, in the colors ui/monaco-theme.js gives
+   them. A line being edited is drawn as Monaco draws it. */
+.monaco-editor .view-lines .nt-dk-sep {
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: normal;
+}
+
+.monaco-editor .view-lines .nt-dk-desc {
+  color: var(--md-sys-color-on-surface);
+  font-weight: normal;
+}
+
+.monaco-editor .view-lines .nt-dk-hidden {
+  font-size: 0;
+}
+
 .tab-search-result[aria-current="true"] .tab-search-mark,
 .monaco-editor .view-lines .tab-search-match-current {
   border-radius: var(--md-sys-shape-corner-extra-small);

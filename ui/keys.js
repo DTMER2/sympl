@@ -3,7 +3,7 @@
  * Markup writes the keys once, as <kbd data-keys="Mod+Shift+Z">; this file
  * turns them into "⌘⇧Z" on macOS and "Ctrl+Shift+Z" on Windows / Linux.
  * "Mod" is ⌘ on macOS and Ctrl elsewhere (the same as Monaco's CtrlCmd).
- * Classic script. Exposes NT.ui.{detectPlatform, formatKeys, isMac, applyKeyLabels}.
+ * Classic script. Exposes NT.ui.{detectPlatform, formatKeys, isMac, applyKeyLabels, modifiers}.
  */
 (function (root) {
   "use strict";
@@ -70,7 +70,19 @@
     }
   }
 
-  const api = { detectPlatform, formatKeys, isMac, applyKeyLabels };
+  /**
+   * 押されている修飾キーの名前。⌘ と Ctrl はどちらも "Mod"（OS を問わず両方通す）。
+   * "" | "Mod" | "Alt" | "Shift" | "Mod+Alt" | "Mod+Shift" | "Alt+Shift" | "Mod+Alt+Shift"
+   */
+  function modifiers(event) {
+    const held = [];
+    if (event.metaKey || event.ctrlKey) held.push("Mod");
+    if (event.altKey) held.push("Alt");
+    if (event.shiftKey) held.push("Shift");
+    return held.join("+");
+  }
+
+  const api = { detectPlatform, formatKeys, isMac, applyKeyLabels, modifiers };
   const NT = (root.NT = root.NT || {});
   NT.ui = Object.assign(NT.ui || {}, api);
   if (typeof module === "object" && module.exports) module.exports = api;

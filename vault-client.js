@@ -1,5 +1,11 @@
 /* Chrome Native Messaging client for the Sympl vault.
- * 失敗はすべて AppError（HOST_UNAVAILABLE / HOST_TIMEOUT / PROTOCOL）で返す。 */
+ * 公開の async 関数はすべて Result（{ ok:true, value } / { ok:false, error }）を返し、投げない。
+ * error は AppError（HOST_UNAVAILABLE / HOST_TIMEOUT / PROTOCOL）。host が返した元のコード
+ * （NOT_FOUND / CONFLICT など）は error.hostCode に残る。
+ *   init() -> ok({ root, info })   load / save / importState / getTab / getImage /
+ *   saveImage / listImages / getLocation / setLocation -> ok(host の data)
+ *   reconnect() -> ok({ root })
+ * onChange / onStatus / isSuperseded / isAvailable / getRoot / disconnect は同期で、Result ではない。 */
 "use strict";
 
 (() => {
@@ -253,8 +259,12 @@
     return hostError(ErrorCode.PROTOCOL, fallbackMessage, result);
   }
 
+  function failure(error) {
+    return E.err(toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY));
+  }
+
   async function init() {
-    if (available) return { ok: true, root };
+    if (available) return E.ok({ root });
     if (helloPromise) return helloPromise;
 
     helloPromise = (async () => {
@@ -269,7 +279,7 @@
         root = result.data?.root || "";
         ensureWatch();
         emitStatus();
-        return { ok: true, root, info: result.data };
+        return E.ok({ root, info: result.data });
       }
       available = false;
       emitStatus();
@@ -277,7 +287,7 @@
         result?.error instanceof AppError
           ? result.error
           : responseError(result, "native host に接続できません");
-      return { ok: false, error };
+      return E.err(error);
     })().finally(() => {
       helloPromise = null;
     });
@@ -291,85 +301,113 @@
   }
 
   async function load() {
-    const result = await request("load", {}, 20000);
-    if (!result?.ok) {
-      markUnavailable();
-      throw responseError(result, "フォルダのノートを読み込めません");
+    try {
+      const result = await request("load", {}, 20000);
+      if (!result?.ok) {
+        markUnavailable();
+        return E.err(responseError(result, "フォルダのノートを読み込めません"));
+      }
+      available = true;
+      root = result.data?.root || root;
+      ensureWatch();
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    available = true;
-    root = result.data?.root || root;
-    ensureWatch();
-    return result.data;
   }
 
   async function save(state, baseHashes, baseDocIds) {
-    const result = await request(
-      "save",
-      { state, baseHashes, baseDocIds },
-      30000
-    );
-    if (!result?.ok) {
-      markUnavailable();
-      throw responseError(result, "フォルダに保存できません");
+    try {
+      const result = await request(
+        "save",
+        { state, baseHashes, baseDocIds },
+        30000
+      );
+      if (!result?.ok) {
+        markUnavailable();
+        return E.err(responseError(result, "フォルダに保存できません"));
+      }
+      available = true;
+      ensureWatch();
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    available = true;
-    ensureWatch();
-    return result.data;
   }
 
   async function importState(state) {
-    const result = await request("import", { state }, 30000);
-    if (!result?.ok) {
-      throw responseError(result, "フォルダに取り込めません");
+    try {
+      const result = await request("import", { state }, 30000);
+      if (!result?.ok) {
+        return E.err(responseError(result, "フォルダに取り込めません"));
+      }
+      available = true;
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    available = true;
-    return result.data;
   }
 
   async function getTab(tabId, options = {}) {
-    const result = await request(
-      "getTab",
-      { tabId, offset: options.offset, limit: options.limit },
-      15000
-    );
-    if (!result?.ok) {
-      throw responseError(result, "タブを読み込めません");
+    try {
+      const result = await request(
+        "getTab",
+        { tabId, offset: options.offset, limit: options.limit },
+        15000
+      );
+      if (!result?.ok) {
+        return E.err(responseError(result, "タブを読み込めません"));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   async function getImage(id) {
-    const result = await request("getImage", { imageId: id }, 30000);
-    if (!result?.ok) {
-      throw responseError(result, "画像を読み込めません");
+    try {
+      const result = await request("getImage", { imageId: id }, 30000);
+      if (!result?.ok) {
+        return E.err(responseError(result, "画像を読み込めません"));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   async function saveImage(image) {
-    const result = await request(
-      "saveImage",
-      {
-        imageId: image.id,
-        data: image.data,
-        mimeType: image.mimeType,
-        width: image.width,
-        height: image.height,
-      },
-      30000
-    );
-    if (!result?.ok) {
-      throw responseError(result, "画像を保存できません");
+    try {
+      const result = await request(
+        "saveImage",
+        {
+          imageId: image.id,
+          data: image.data,
+          mimeType: image.mimeType,
+          width: image.width,
+          height: image.height,
+        },
+        30000
+      );
+      if (!result?.ok) {
+        return E.err(responseError(result, "画像を保存できません"));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   async function listImages() {
-    const result = await request("listImages", {}, 15000);
-    if (!result?.ok) {
-      throw responseError(result, "画像一覧を読み込めません");
+    try {
+      const result = await request("listImages", {}, 15000);
+      if (!result?.ok) {
+        return E.err(responseError(result, "画像一覧を読み込めません"));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   // 設定画面用。保存先の種類（icloud / documents / custom）と root を返す。
@@ -384,9 +422,7 @@
       emitStatus();
       return E.ok(result.data);
     } catch (error) {
-      return E.err(
-        toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY)
-      );
+      return failure(error);
     }
   }
 
@@ -404,9 +440,7 @@
       emitStatus();
       return E.ok(result.data);
     } catch (error) {
-      return E.err(
-        toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY)
-      );
+      return failure(error);
     }
   }
 
@@ -453,7 +487,7 @@
   async function reconnect() {
     dropPort("再接続のため中断しました", { superseded: true });
     const result = await init();
-    return result.ok ? E.ok({ root: result.root }) : E.err(result.error);
+    return result.ok ? E.ok({ root: result.value.root }) : result;
   }
 
   const api = {

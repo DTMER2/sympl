@@ -129,3 +129,94 @@ test("keys quoted for another reason keep their quotes", () => {
   assert.equal(unquoted("'a: b':"), null);
   assert.equal(unquoted('"a: b": c'), null);
 });
+
+const { describedKey } = require("../../lib/yaml-colon.js");
+const parts = (line) => {
+  const found = describedKey(line);
+  if (!found) return null;
+  const out = {};
+  for (const [name, value] of Object.entries(found)) {
+    out[name] = Array.isArray(value) ? line.slice(...value) : value;
+  }
+  return out;
+};
+
+test("a described key is split into quotes, head, separator and description", () => {
+  assert.deepEqual(parts('    "鬱滞性乳腺炎: 乳汁が乳腺内に溜まる":'), {
+    lead: "    ",
+    open: '"',
+    head: "鬱滞性乳腺炎",
+    sep: ": ",
+    desc: "乳汁が乳腺内に溜まる",
+    close: '"',
+    colon: ":",
+  });
+  assert.deepEqual(describedKey('"a: b":'), {
+    lead: [0, 0],
+    open: [0, 1],
+    head: [1, 2],
+    sep: [2, 4],
+    desc: [4, 5],
+    close: [5, 6],
+    colon: [6, 7],
+  });
+});
+
+test("the first ': ' splits a described key; trailing spaces are ignored", () => {
+  const found = parts('  "a: b: c":   ');
+  assert.equal(found.head, "a");
+  assert.equal(found.desc, "b: c");
+  assert.equal(found.colon, ":");
+  assert.equal(parts('"a :  b":').head, "a ");
+  assert.equal(parts('"a :  b":').desc, " b");
+  assert.equal(parts('"a: x \\"b\\" c\\\\d":').desc, 'x \\"b\\" c\\\\d');
+  assert.equal(parts('"x\\"y: z":').head, 'x\\"y');
+});
+
+test("a described key in a list item keeps the list marker in front", () => {
+  assert.deepEqual(parts('- "a: b":'), {
+    lead: "- ",
+    open: '"',
+    head: "a",
+    sep: ": ",
+    desc: "b",
+    close: '"',
+    colon: ":",
+  });
+  assert.equal(parts('    - - "a: b":').lead, "    - - ");
+  assert.equal(parts('\t"a: b":').lead, "\t");
+});
+
+test("only keys quoteKeyEdit could have made are described keys", () => {
+  for (const line of ['"yes":', '"a:b":', '"a: b": c', '"a: b"', "'a: b':", '"a: |":', "a: b:", "a: b"]) {
+    assert.equal(describedKey(line), null, line);
+  }
+  // every key quoteKeyEdit makes is one
+  for (const line of ["a: b:", "    心不全: ポンプ機能の低下：", "  - a: x \"y\":"]) {
+    assert.ok(describedKey(quoteKeyEdit(line).text), line);
+  }
+});
+
+const { describedKeyClick } = require("../../lib/yaml-colon.js");
+
+test("a click next to a hidden quote moves inside the quotes", () => {
+  // '    "鬱滞: 乳汁":' — open quote col 5, head from col 6, close quote col 12, ':' col 13
+  const keyParts = describedKey('    "鬱滞: 乳汁":');
+  const headX = 70;
+  // before the opening quote, on the head → start of the head
+  assert.equal(describedKeyClick(keyParts, 5, 72, headX), 6);
+  assert.equal(describedKeyClick(keyParts, 5, 69, headX), 6);
+  // before the opening quote, clearly in the indent → left alone
+  assert.equal(describedKeyClick(keyParts, 5, 60, headX), null);
+  // between the closing quote and ':' → end of the description
+  assert.equal(describedKeyClick(keyParts, 13, 200, headX), 12);
+  // anywhere else, and after the final ':' → left alone
+  for (const column of [1, 6, 7, 12, 14]) assert.equal(describedKeyClick(keyParts, column, 200, headX), null, column);
+});
+
+test("a click on a top-level or list-item described key", () => {
+  assert.equal(describedKeyClick(describedKey('"a: b":'), 1, 0, 0), 2);
+  assert.equal(describedKeyClick(describedKey('"a: b":'), 7, 50, 0), 6);
+  assert.equal(describedKeyClick(describedKey('- "a: b":'), 3, 20, 20), 4);
+  assert.equal(describedKeyClick(describedKey('- "a: b":'), 9, 60, 20), 8);
+});

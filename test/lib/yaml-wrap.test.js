@@ -53,3 +53,22 @@ test("valuePrefix splits the text in front of the value", () => {
   assert.deepEqual(valuePrefix("    - 本文"), { lead: "    - ", key: "", sep: "" });
   assert.equal(valuePrefix("key:"), null);
 });
+
+test("a described key continues under its description, its opening quote not counted", () => {
+  assert.deepEqual(valuePrefix('    "検査基準: 以下のいずれか":'), {
+    lead: "    ",
+    quote: '"',
+    key: "検査基準",
+    sep: ": ",
+  });
+  assert.equal(hangingIndent('    "検査基準: 以下のいずれか":'), 14); // 4 + 8 + 2
+  assert.equal(hangingIndent('"a: b":'), 3);
+  assert.equal(hangingIndent('"a: b":  '), 3); // trailing spaces, as describedKey
+  assert.deepEqual(valuePrefix('    - "項目: 説明":'), { lead: "    - ", quote: '"', key: "項目", sep: ": " });
+  assert.equal(hangingIndent('    - "項目: 説明":'), 12);
+});
+
+test("other quoted keys without a value stay without a hanging indent", () => {
+  assert.equal(hangingIndent('"a:b":'), -1); // quoteKeyEdit does not make this one
+  assert.equal(hangingIndent("'a: b':"), -1);
+});
