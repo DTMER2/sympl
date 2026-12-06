@@ -440,9 +440,16 @@
         <label class="settings-toggle">
           <span class="settings-toggle-copy">
             <span class="settings-toggle-label" id="setting-colon-label">コロンを「: 」に変換</span>
-            <span class="settings-toggle-note" id="setting-colon-note">全角の「：」や半角の「:」を確定したとき、YAML の区切りとして使える「: 」に直します。</span>
+            <span class="settings-toggle-note" id="setting-colon-note">行の最初のコロンで、キーの直後にあるものだけを「: 」に直します。コメントや、数字だけのキー（12:30 など）は対象外です。</span>
           </span>
           <input type="checkbox" class="settings-switch" id="setting-colon-assist" role="switch" aria-labelledby="setting-colon-label" aria-describedby="setting-colon-note">
+        </label>
+        <label class="settings-toggle" id="colon-half-width-row">
+          <span class="settings-toggle-copy">
+            <span class="settings-toggle-label" id="setting-colon-half-width-label">半角の「:」も変換する</span>
+            <span class="settings-toggle-note" id="setting-colon-half-width-note">オンにすると、半角の「:」も同じルールで「: 」に直します。既定はオフで、全角の「：」だけを変換します。</span>
+          </span>
+          <input type="checkbox" class="settings-switch" id="setting-colon-half-width" role="switch" aria-labelledby="setting-colon-half-width-label" aria-describedby="setting-colon-half-width-note">
         </label>
       </section>
 

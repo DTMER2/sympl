@@ -100,6 +100,8 @@
     locationDialog: $("location-dialog"),
     settingsDialog: $("settings-dialog"),
     settingColonAssist: $("setting-colon-assist"),
+    settingColonHalfWidth: $("setting-colon-half-width"),
+    settingColonHalfWidthRow: $("colon-half-width-row"),
     settingBackground: $("setting-background"),
     settingText: $("setting-text"),
     resetBackground: $("reset-background"),
@@ -206,6 +208,7 @@
   // 空文字はテーマの既定色（ライト／ダーク）に従う
   const DEFAULT_SETTINGS = Object.freeze({
     colonAssist: true,
+    colonHalfWidth: false,
     backgroundColor: "",
     textColor: "",
   });
@@ -260,6 +263,33 @@
       .join("")}`;
   }
 
+  // 行の最初のコロンで、キーの直後にあるときだけ「: 」に直す。
+  // 半角の「:」は設定で許可されたときだけ対象にする（URL などは除く）。
+  // 戻り値は { startColumn, endColumn, text }、対象外なら null
+  function colonEdit(line, column, { halfWidth }) {
+    const at = column - 2;
+    if (at < 0) return null;
+    const typed = line[at];
+    if (typed !== "：" && !(halfWidth && typed === ":")) return null;
+    // 半角は「://」のような URL の区切りを壊さない
+    if (typed === ":" && line[at + 1] === "/") return null;
+
+    // 行の最初のコロンだけを対象にする（値の中の時刻などは触らない）
+    const before = line.slice(0, at);
+    if (/[:：]/.test(before)) return null;
+
+    // キーの直後だけ。コメントや、数字だけのキー（12：30）は除外する
+    const key = before.replace(/^\s*(?:-\s+)*/, "").trim();
+    if (!key || key.startsWith("#") || /^[0-9０-９]+$/.test(key)) return null;
+
+    const spaced = line[at + 1] === " ";
+    return {
+      startColumn: column - 1,
+      endColumn: column,
+      text: spaced ? ":" : ": ",
+    };
+  }
+
   function loadSettings() {
     try {
       const raw = globalThis.localStorage?.getItem(SETTINGS_KEY);
@@ -267,6 +297,7 @@
       const stored = JSON.parse(raw);
       if (!stored || typeof stored !== "object") return;
       settings.colonAssist = stored.colonAssist !== false;
+      settings.colonHalfWidth = stored.colonHalfWidth === true;
       settings.backgroundColor = hexColor(stored.backgroundColor);
       settings.textColor = hexColor(stored.textColor);
     } catch (error) {
@@ -3686,9 +3717,19 @@
     els.helpDialog.showModal();
   }
 
+  function updateColonControls() {
+    if (!els.settingColonHalfWidth) return;
+    els.settingColonHalfWidth.disabled = !settings.colonAssist;
+    els.settingColonHalfWidthRow.dataset.disabled = String(
+      !settings.colonAssist
+    );
+  }
+
   function renderSettings() {
     const styles = getComputedStyle(document.documentElement);
     els.settingColonAssist.checked = settings.colonAssist;
+    els.settingColonHalfWidth.checked = settings.colonHalfWidth;
+    updateColonControls();
     els.settingBackground.value =
       settings.backgroundColor ||
       hexColor(styles.getPropertyValue("--md-sys-color-surface-container-lowest")) ||
@@ -4100,14 +4141,11 @@
       const position = selection.getPosition();
       const line = model.getLineContent(position.lineNumber);
       const column = position.column;
-      if (column < 2) return;
-      const previous = line[column - 2];
-      if (previous !== "：" && previous !== ":") return;
-
-      // すでに直後の半角スペースがあるなら、全角コロンを半角に直すだけにする
-      const hasSpace = line[column - 1] === " ";
-      if (previous === ":" && hasSpace) return;
-      const text = hasSpace ? ":" : ": ";
+      const edit = colonEdit(line, column, {
+        halfWidth: settings.colonHalfWidth,
+      });
+      if (!edit || edit.text === line[column - 2]) return;
+      const text = edit.text;
 
       converting = true;
       try {
@@ -4116,18 +4154,18 @@
           [{
             range: new monaco.Range(
               position.lineNumber,
-              column - 1,
+              edit.startColumn,
               position.lineNumber,
-              column
+              edit.endColumn
             ),
             text,
             forceMoveMarkers: true,
           }],
           [new monaco.Selection(
             position.lineNumber,
-            column + text.length - 1,
+            edit.startColumn + text.length,
             position.lineNumber,
-            column + text.length - 1
+            edit.startColumn + text.length
           )]
         );
       } finally {
@@ -4246,6 +4284,11 @@
     els.openSettings.addEventListener("click", openSettings);
     els.settingColonAssist.addEventListener("change", () => {
       settings.colonAssist = els.settingColonAssist.checked;
+      updateColonControls();
+      saveSettings();
+    });
+    els.settingColonHalfWidth.addEventListener("change", () => {
+      settings.colonHalfWidth = els.settingColonHalfWidth.checked;
       saveSettings();
     });
     els.settingBackground.addEventListener("input", () => {

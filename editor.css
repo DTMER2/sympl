@@ -1842,6 +1842,18 @@ body.image-resizing * {
   cursor: pointer;
 }
 
+.settings-toggle[data-disabled="true"] {
+  cursor: default;
+}
+
+.settings-toggle[data-disabled="true"] .settings-toggle-copy {
+  opacity: var(--md-sys-state-disabled-opacity);
+}
+
+.settings-switch:disabled {
+  cursor: default;
+}
+
 .settings-toggle-copy {
   display: flex;
   flex: 1;
