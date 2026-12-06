@@ -1,0 +1,10 @@
+{
+  "name": "sympl",
+  "private": true,
+  "description": "A Chrome extension for writing notes in YAML",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "package": "sh scripts/package.sh"
+  }
+}

@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3fbf8"> <!-- ds-allow-hardcode: meta cannot read CSS tokens; equals --md-sys-color-surface -->
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1513"> <!-- ds-allow-hardcode: same, dark surface -->
+  <title>Sympl</title>
+  <link rel="icon" type="image/svg+xml" href="icons/sympl.svg">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <defs>
+      <!-- Material Symbols Outlined style, redrawn on a 24px grid (2px stroke). -->
+      <symbol id="i-note" viewBox="0 0 24 24">
+        <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/>
+        <path d="M14 3v5h5"/>
+        <path d="M9 13h6M9 17h6"/>
+      </symbol>
+      <symbol id="i-add" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14"/>
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="9.5" cy="9.5" r="6"/>
+        <path d="m14 14 6.5 6.5"/>
+      </symbol>
+      <symbol id="i-back" viewBox="0 0 24 24">
+        <path d="M20 12H4.5M11 5l-7 7 7 7"/>
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M4 6h16M9 6V4h6v2"/>
+        <path d="M6.5 6v14a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6"/>
+        <path d="M10 10v7M14 10v7"/>
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <circle cx="12" cy="6" r="1.75" fill="currentColor" stroke="none"/>
+        <circle cx="12" cy="12" r="1.75" fill="currentColor" stroke="none"/>
+        <circle cx="12" cy="18" r="1.75" fill="currentColor" stroke="none"/>
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24">
+        <path d="m6 6 12 12M18 6 6 18"/>
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path d="m5 12.5 4.5 4.5L19 7.5"/>
+      </symbol>
+      <symbol id="i-warning" viewBox="0 0 24 24">
+        <path d="M12 3.5 22 20.5H2z"/>
+        <path d="M12 10v4.5M12 17.5v.01"/>
+      </symbol>
+      <symbol id="i-error" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7.5v5.5M12 16.5v.01"/>
+      </symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24">
+        <rect x="2.5" y="5.5" width="19" height="13" rx="1"/>
+        <path d="M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M8 14.5h8"/>
+      </symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24">
+        <path d="M4 20h3.5L18.5 9 15 5.5 4 16.5z"/>
+        <path d="m12.5 8 3.5 3.5"/>
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24">
+        <path d="m7 9.5 5 5 5-5"/>
+      </symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24">
+        <path d="M3 6h18M3 12h18M3 18h18"/>
+      </symbol>
+      <symbol id="i-forward" viewBox="0 0 24 24">
+        <path d="M4 12h15.5M13 5l7 7-7 7"/>
+      </symbol>
+      <symbol id="i-resize" viewBox="0 0 24 24">
+        <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M20 12a8 8 0 1 1-2.34-5.66"/>
+        <path d="M19 3.5V7h-3.5"/>
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="app" id="app" data-view="list" data-drawer="closed" data-rail="open">
+    <aside class="doc-rail" id="doc-rail" aria-label="ドキュメント一覧">
+      <div class="rail-header">
+        <div class="brand">
+          <img class="brand-mark" src="icons/sympl.svg" width="28" height="28" alt="">
+          <span class="brand-name">Sympl</span>
+        </div>
+        <button type="button" class="icon-btn drawer-close" id="drawer-close" aria-label="ドキュメント一覧を閉じる">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <div class="rail-tools">
+        <div class="search-bar" role="search">
+          <svg class="icon search-icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input
+            type="search"
+            id="doc-search"
+            placeholder="名前で検索"
+            aria-label="ドキュメント名で検索"
+            autocomplete="off"
+            spellcheck="false"
+          >
+        </div>
+        <button type="button" class="tonal-btn new-doc-btn" id="new-doc" aria-label="新規ドキュメント">
+          <svg class="icon" aria-hidden="true"><use href="#i-add"/></svg>
+          <span>新規</span>
+        </button>
+      </div>
+
+      <nav class="doc-list-wrap" aria-label="保存されたドキュメント">
+        <ul class="doc-list" id="doc-list"></ul>
+        <p class="rail-empty" id="rail-empty" hidden>
+          まだドキュメントがありません。<br>
+          検索欄の右の「新規」から作成できます。
+        </p>
+      </nav>
+
+      <footer class="rail-footer">
+        <button type="button" class="rail-action" id="open-help">
+          <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
+          <span>ショートカット</span>
+        </button>
+        <button type="button" class="vault-status" id="vault-status" data-state="local" title="ノートの保存先">
+          <span class="vault-dot" aria-hidden="true"></span>
+          <span id="vault-status-text">ローカル保存</span>
+        </button>
+        <button type="button" class="text-btn vault-reconnect" id="vault-reconnect" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+          <span>再接続</span>
+        </button>
+        <p class="version" id="app-version"></p>
+      </footer>
+    </aside>
+
+    <div class="drawer-scrim" id="drawer-scrim"></div>
+
+    <main class="workspace" id="workspace">
+      <div class="workspace-fallback" id="workspace-fallback" hidden></div>
+      <div class="doc-layout" id="doc-layout" hidden>
+        <header class="app-bar">
+          <button
+            type="button"
+            class="icon-btn rail-toggle"
+            id="toggle-rail"
+            aria-label="ドキュメント一覧を開く"
+            aria-controls="doc-rail"
+            aria-expanded="false"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
+          </button>
+          <input
+            type="text"
+            class="doc-title"
+            id="doc-title"
+            aria-label="ドキュメント名"
+            title="クリックしてドキュメント名を変更"
+            maxlength="120"
+            autocomplete="off"
+            spellcheck="false"
+          >
+          <span class="save-status" id="save-status" role="status" aria-live="polite" data-state="saved">
+            <span class="save-indicator" aria-hidden="true"></span>
+            <span class="save-text">保存済み</span>
+          </span>
+          <button type="button" class="tonal-btn save-export" id="save-export" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+            <span>書き出す</span>
+          </button>
+        </header>
+
+        <div class="tab-strip">
+          <div class="tabs" id="tabs" role="tablist" aria-label="ドキュメント内のタブ"></div>
+          <button type="button" class="icon-btn add-tab-btn" id="add-tab" aria-label="タブを追加" title="タブを追加">
+            <svg class="icon" aria-hidden="true"><use href="#i-add"/></svg>
+          </button>
+        </div>
+
+        <div class="editor-region">
+          <div class="editor-sheet" id="editor-sheet">
+            <div id="editor-panel" role="tabpanel" aria-label="YAML エディタ">
+              <div id="editor"></div>
+            </div>
+            <div class="editor-overlay" id="editor-loading" aria-busy="true">
+              <span class="spinner" aria-hidden="true"></span>
+              <p>エディタを読み込んでいます…</p>
+            </div>
+            <div class="editor-overlay state-view" id="editor-error" data-kind="error" role="alert" hidden>
+              <div class="empty-card state-card">
+                <span class="empty-icon" aria-hidden="true">
+                  <svg class="icon"><use href="#i-error"/></svg>
+                </span>
+                <h2 class="state-title">エディタを読み込めませんでした</h2>
+                <p class="state-body">保存済みの内容は消えていません。ページを再読み込みしてください。</p>
+                <div class="state-actions">
+                  <button type="button" class="filled-btn" id="reload-page">
+                    <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+                    <span>再読み込み</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="status-bar">
+            <span id="status-position">行 1、列 1</span>
+            <span class="status-sep" aria-hidden="true"></span>
+            <span id="status-language">YAML</span>
+            <span class="status-spacer"></span>
+            <span id="status-validation" class="status-validation" aria-live="polite">準備中</span>
+          </div>
+        </div>
+      </div>
+
+      <section class="no-doc state-view" id="load-error" data-kind="error" hidden aria-labelledby="load-error-title">
+        <div class="empty-card state-card" role="alert">
+          <span class="empty-icon" aria-hidden="true">
+            <svg class="icon"><use href="#i-error"/></svg>
+          </span>
+          <h1 class="state-title" id="load-error-title">保存データを読み込めませんでした</h1>
+          <p class="state-body" id="load-error-text">データは消えていません。ページを再読み込みしてください。直らない場合は Chrome を再起動してください。</p>
+          <div class="state-actions">
+            <button type="button" class="filled-btn" id="load-error-reload">
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+              <span>再読み込み</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="no-doc" id="no-doc" hidden aria-labelledby="no-doc-title">
+        <div class="empty-card">
+          <span class="empty-icon" aria-hidden="true">
+            <svg class="icon"><use href="#i-note"/></svg>
+          </span>
+          <h1 id="no-doc-title">ノートをはじめましょう</h1>
+          <p id="no-doc-text">YAML 形式でメモやタスクを整理できます。ドキュメントごとに複数のタブを作れます。</p>
+          <button type="button" class="filled-btn" id="empty-new-doc">
+            <svg class="icon" aria-hidden="true"><use href="#i-add"/></svg>
+            <span id="empty-new-doc-label">最初のドキュメントを作成</span>
+          </button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="snackbar" id="snackbar" role="status" aria-live="polite" data-open="false">
+    <span class="snackbar-text" id="snackbar-text"></span>
+    <button type="button" class="snackbar-action" id="snackbar-action" hidden></button>
+  </div>
+
+  <div class="menu" id="context-menu" role="menu" aria-label="操作" hidden></div>
+
+  <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog" class="dialog-body">
+      <h2 class="dialog-title" id="confirm-title">ドキュメントを削除しますか？</h2>
+      <p class="dialog-text" id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="text-btn" value="cancel">キャンセル</button>
+        <button type="submit" class="filled-btn danger-btn" value="confirm">削除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="rename-dialog" aria-labelledby="rename-title">
+    <form method="dialog" class="dialog-body" id="rename-form">
+      <h2 class="dialog-title" id="rename-title">タブ名を変更</h2>
+      <div class="text-field">
+        <input type="text" id="rename-input" name="tab-name" maxlength="80" autocomplete="off" placeholder=" " required>
+        <label for="rename-input" id="rename-label">タブ名</label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="text-btn" data-close>キャンセル</button>
+        <button type="submit" class="filled-btn" value="ok">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog image-preview-dialog" id="image-preview-dialog" aria-labelledby="image-preview-title">
+    <div class="image-preview-head">
+      <h2 class="dialog-title" id="image-preview-title">画像プレビュー</h2>
+      <button type="button" class="icon-btn" data-close aria-label="プレビューを閉じる">
+        <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div class="image-preview-body">
+      <img id="image-preview-image" alt="貼り付け画像のプレビュー">
+    </div>
+  </dialog>
+
+  <dialog class="dialog help-dialog" id="help-dialog" aria-labelledby="help-title">
+    <div class="dialog-body">
+      <h2 class="dialog-title" id="help-title">キーボードショートカット</h2>
+      <dl class="shortcut-list">
+        <div><dt><kbd data-keys="Mod+S">Mod+S</kbd></dt><dd>今すぐ保存</dd></div>
+        <div><dt><kbd data-keys="Mod+Z">Mod+Z</kbd></dt><dd>元に戻す</dd></div>
+        <div><dt><kbd data-keys="Mod+Shift+Z">Mod+Shift+Z</kbd> / <kbd data-keys="Mod+Y">Mod+Y</kbd></dt><dd>やり直す</dd></div>
+        <div><dt><kbd data-keys="Mod+X">Mod+X</kbd> <kbd data-keys="Mod+C">Mod+C</kbd> <kbd data-keys="Mod+V">Mod+V</kbd> <kbd data-keys="Mod+A">Mod+A</kbd></dt><dd>切り取り・コピー・貼り付け・すべて選択（画像の貼り付けにも対応）</dd></div>
+        <div><dt><kbd data-keys="Alt+Up">Alt+Up</kbd> / <kbd data-keys="Alt+Down">Alt+Down</kbd></dt><dd>行を上下に移動</dd></div>
+        <div><dt><kbd data-keys="Alt+Shift+Up">Alt+Shift+Up</kbd> / <kbd data-keys="Alt+Shift+Down">Alt+Shift+Down</kbd></dt><dd>行を上下に複製</dd></div>
+        <div><dt><kbd data-keys="Mod+Enter">Mod+Enter</kbd> / <kbd data-keys="Mod+Shift+Enter">Mod+Shift+Enter</kbd></dt><dd>下／上に行を挿入</dd></div>
+        <div><dt><kbd data-keys="Mod+Shift+K">Mod+Shift+K</kbd></dt><dd>行を削除</dd></div>
+        <div><dt><kbd data-keys="Mod+/">Mod+/</kbd></dt><dd>コメントを切り替え</dd></div>
+        <div><dt><kbd data-keys="Mod+F">Mod+F</kbd> / <kbd data-keys="Mod+D">Mod+D</kbd></dt><dd>このタブの中を検索／次の一致を追加選択</dd></div>
+        <div><dt><kbd data-keys="Alt+1">Alt+1</kbd> 〜 <kbd data-keys="Alt+9">Alt+9</kbd></dt><dd>タブを切り替え</dd></div>
+        <div><dt><kbd data-keys="Mod+B">Mod+B</kbd></dt><dd>ドキュメント一覧を開閉</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>このヘルプを開く</dd></div>
+      </dl>
+      <p class="dialog-note">
+        日本語入力の変換中はショートカットが優先されません。
+        <span data-os="mac" hidden><kbd data-keys="Mod+Y">Mod+Y</kbd> は Chrome の履歴が開く場合があります。そのときは <kbd data-keys="Mod+Shift+Z">Mod+Shift+Z</kbd> を使ってください。</span>
+      </p>
+      <p class="dialog-note">
+        文章をそのまま複数行並べると YAML エラーになります。文章は「memo: |」の下にインデントするか、「- 」のリストにしてください。
+      </p>
+      <div class="dialog-actions">
+        <button type="button" class="filled-btn" data-close>閉じる</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="lib/errors.js"></script>
+  <script src="ui/feedback.js"></script>
+  <script src="ui/boundary.js"></script>
+  <script src="ui/keys.js"></script>
+  <script src="ui/copy.js"></script>
+  <script src="ui/monaco-theme.js"></script>
+  <script src="lib/storage.js"></script>
+  <script src="lib/notes-store.js"></script>
+  <script src="lib/yaml-list.js"></script>
+  <script src="vendor/js-yaml/js-yaml.min.js"></script>
+  <script src="vendor/monaco/vs/loader.js"></script>
+  <script src="vault-client.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>

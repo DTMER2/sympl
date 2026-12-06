@@ -1,0 +1,259 @@
+/*
+ * My New Tab design tokens: minimal Material Design 3.
+ *
+ * Both newtab (styles.css) and the YAML editor (editor.css) read only these
+ * custom properties. Raw values live here and nowhere else.
+ *
+ * Color: grayscale only. Every role keeps the tone (CIELAB L*) of the M3
+ * baseline scheme it came from, with chroma 0, so contrast ratios between
+ * roles are unchanged. Error states are told apart by icon and wording,
+ * not by hue.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------- Color: light scheme ---------- */
+  --md-sys-color-primary: #5e5e5e;  /* L*40 */
+  --md-sys-color-on-primary: #ffffff;  /* L*100 */
+  --md-sys-color-primary-container: #e2e2e2;  /* L*90 */
+  --md-sys-color-on-primary-container: #1c1c1c;  /* L*10 */
+  --md-sys-color-secondary: #5e5e5e;  /* L*40 */
+  --md-sys-color-on-secondary: #ffffff;  /* L*100 */
+  --md-sys-color-secondary-container: #e2e2e2;  /* L*90 */
+  --md-sys-color-on-secondary-container: #1c1c1c;  /* L*10 */
+  --md-sys-color-tertiary: #5e5e5e;  /* L*40 */
+  --md-sys-color-on-tertiary: #ffffff;  /* L*100 */
+  --md-sys-color-tertiary-container: #e2e2e2;  /* L*90 */
+  --md-sys-color-on-tertiary-container: #1c1c1c;  /* L*10 */
+  --md-sys-color-error: #1c1c1c;  /* L*10: same as on-surface, so destructive items never look disabled */
+  --md-sys-color-on-error: #ffffff;  /* L*100 */
+  --md-sys-color-error-container: #e2e2e2;  /* L*90 */
+  --md-sys-color-on-error-container: #1b1b1b;  /* L*10 */
+  --md-sys-color-surface: #f9f9f9;  /* L*98 */
+  --md-sys-color-surface-dim: #dadada;  /* L*87 */
+  --md-sys-color-surface-bright: #f9f9f9;  /* L*98 */
+  --md-sys-color-surface-container-lowest: #ffffff;  /* L*100 */
+  --md-sys-color-surface-container-low: #f3f3f3;  /* L*96 */
+  --md-sys-color-surface-container: #ededed;  /* L*94 */
+  --md-sys-color-surface-container-high: #e8e8e8;  /* L*92 */
+  --md-sys-color-surface-container-highest: #e2e2e2;  /* L*90 */
+  --md-sys-color-on-surface: #1c1c1c;  /* L*10 */
+  --md-sys-color-on-surface-variant: #464646;  /* L*30 */
+  --md-sys-color-outline: #777777;  /* L*50 */
+  --md-sys-color-outline-variant: #c7c7c7;  /* L*80 */
+  --md-sys-color-inverse-surface: #313131;  /* L*20 */
+  --md-sys-color-inverse-on-surface: #f0f0f0;  /* L*95 */
+  --md-sys-color-inverse-primary: #c6c6c6;  /* L*80 */
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-shadow: #000000;
+
+  /* ---------- Typeface ---------- */
+  --md-ref-typeface-plain: -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic",
+    Meiryo, "Helvetica Neue", Arial, sans-serif;
+  --md-ref-typeface-brand: var(--md-ref-typeface-plain);
+  --md-ref-typeface-weight-regular: 400;
+  --md-ref-typeface-weight-medium: 500;
+  --md-ref-typeface-weight-bold: 700;
+  /* Kept for editor.js, which reads it to give Monaco the same font. */
+  --font-ui: var(--md-ref-typeface-plain);
+
+  /* ---------- Type scale (M3, px = sp) ---------- */
+  --md-sys-typescale-display-large-size: 57px;
+  --md-sys-typescale-display-large-line-height: 64px;
+  --md-sys-typescale-display-large-weight: 400;
+  --md-sys-typescale-display-large-tracking: -0.25px;
+  --md-sys-typescale-display-medium-size: 45px;
+  --md-sys-typescale-display-medium-line-height: 52px;
+  --md-sys-typescale-display-medium-weight: 400;
+  --md-sys-typescale-display-small-size: 36px;
+  --md-sys-typescale-display-small-line-height: 44px;
+  --md-sys-typescale-display-small-weight: 400;
+  --md-sys-typescale-headline-large-size: 32px;
+  --md-sys-typescale-headline-large-line-height: 40px;
+  --md-sys-typescale-headline-large-weight: 400;
+  --md-sys-typescale-headline-medium-size: 28px;
+  --md-sys-typescale-headline-medium-line-height: 36px;
+  --md-sys-typescale-headline-medium-weight: 400;
+  --md-sys-typescale-headline-small-size: 24px;
+  --md-sys-typescale-headline-small-line-height: 32px;
+  --md-sys-typescale-headline-small-weight: 400;
+  --md-sys-typescale-title-large-size: 22px;
+  --md-sys-typescale-title-large-line-height: 28px;
+  --md-sys-typescale-title-large-weight: 400;
+  --md-sys-typescale-title-medium-size: 16px;
+  --md-sys-typescale-title-medium-line-height: 24px;
+  --md-sys-typescale-title-medium-weight: 500;
+  --md-sys-typescale-title-medium-tracking: 0.15px;
+  --md-sys-typescale-title-small-size: 14px;
+  --md-sys-typescale-title-small-line-height: 20px;
+  --md-sys-typescale-title-small-weight: 500;
+  --md-sys-typescale-title-small-tracking: 0.1px;
+  --md-sys-typescale-body-large-size: 16px;
+  --md-sys-typescale-body-large-line-height: 24px;
+  --md-sys-typescale-body-large-weight: 400;
+  --md-sys-typescale-body-medium-size: 14px;
+  --md-sys-typescale-body-medium-line-height: 20px;
+  --md-sys-typescale-body-medium-weight: 400;
+  --md-sys-typescale-body-small-size: 12px;
+  --md-sys-typescale-body-small-line-height: 16px;
+  --md-sys-typescale-body-small-weight: 400;
+  --md-sys-typescale-label-large-size: 14px;
+  --md-sys-typescale-label-large-line-height: 20px;
+  --md-sys-typescale-label-large-weight: 500;
+  --md-sys-typescale-label-large-tracking: 0.1px;
+  --md-sys-typescale-label-medium-size: 12px;
+  --md-sys-typescale-label-medium-line-height: 16px;
+  --md-sys-typescale-label-medium-weight: 500;
+  --md-sys-typescale-label-medium-tracking: 0.5px;
+  --md-sys-typescale-label-small-size: 11px;
+  --md-sys-typescale-label-small-line-height: 16px;
+  --md-sys-typescale-label-small-weight: 500;
+  --md-sys-typescale-label-small-tracking: 0.5px;
+  /* Japanese running text needs more leading than the Latin-tuned M3 body roles. */
+  --md-sys-typescale-prose-line-height: 1.75;
+
+  /* ---------- Shape ---------- */
+  --md-sys-shape-corner-none: 0px;
+  --md-sys-shape-corner-extra-small: 4px;
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 12px;
+  --md-sys-shape-corner-large: 16px;
+  --md-sys-shape-corner-extra-large: 28px;
+  --md-sys-shape-corner-full: 9999px;
+
+  /* ---------- Space (4px grid) ---------- */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-14: 56px;
+  --space-16: 64px;
+
+  /* ---------- State layers ---------- */
+  --md-sys-state-hover-opacity: 0.08;
+  --md-sys-state-focus-opacity: 0.1;
+  --md-sys-state-pressed-opacity: 0.1;
+  --md-sys-state-dragged-opacity: 0.16;
+  --md-sys-state-disabled-opacity: 0.38;
+  --md-sys-state-disabled-container-opacity: 0.12;
+  --md-sys-state-focus-indicator-thickness: 3px;
+  --md-sys-state-focus-indicator-outer-offset: 2px;
+  --md-sys-state-focus-indicator-inner-offset: -3px;
+  --md-sys-state-focus-indicator-color: var(--md-sys-color-primary);
+  --md-sys-scrim-opacity: 0.32;
+
+  /* ---------- Elevation ---------- */
+  --md-sys-elevation-0: none;
+  --md-sys-elevation-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 1px 3px 1px rgb(0 0 0 / 0.15);
+  --md-sys-elevation-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
+  --md-sys-elevation-3: 0 1px 3px rgb(0 0 0 / 0.3), 0 4px 8px 3px rgb(0 0 0 / 0.15);
+
+  /* ---------- Motion ---------- */
+  --md-sys-motion-duration-short2: 100ms;
+  --md-sys-motion-duration-short4: 200ms;
+  --md-sys-motion-duration-medium2: 300ms;
+  --md-sys-motion-duration-long2: 900ms;
+  --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+
+  /* ---------- Sizes shared by components ---------- */
+  --md-sys-size-hairline: 1px;
+  --md-sys-size-icon-small: 18px;
+  --md-sys-size-icon: 24px;
+  --md-sys-size-icon-large: 32px;
+  --md-sys-size-target: 48px;
+  --md-sys-size-control: 40px;
+  --md-sys-size-control-small: 32px;
+  --md-sys-size-indicator: 8px;
+  --md-sys-size-tab-indicator: 3px;
+
+  /* ---------- Component tokens ---------- */
+  /* Clock: display-large is the role; the new tab page shows it as the one large element. */
+  --nt-clock-size: clamp(88px, 15vw, 160px);
+  --nt-clock-size-compact: clamp(72px, 22vw, 104px);
+  --nt-clock-weight: 300;
+  --nt-clock-tracking: -0.04em;
+  --nt-drawer-width: 320px;
+  --nt-drawer-width-wide: 344px;
+  --nt-drawer-item-height: 56px;
+  --nt-top-app-bar-height: 64px;
+  --nt-tab-height: 48px;
+  --nt-tab-min-width: 96px;
+  --nt-tab-max-width: 240px;
+  --nt-editor-max-width: 1120px;
+  --nt-status-bar-height: 32px;
+  --nt-dialog-width: 560px;
+  --nt-dialog-min-width: 280px;
+  --nt-dialog-preview-width: 1040px;
+  --nt-menu-min-width: 200px;
+  --nt-snackbar-max-width: 560px;
+  --nt-snackbar-min-height: 48px;
+  --nt-text-field-height: 56px;
+  --nt-note-image-width: 360px;
+  --nt-empty-max-width: 440px;
+  --nt-empty-icon-size: 64px;
+  --nt-viewport-gutter: var(--space-8);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --md-sys-color-primary: #c6c6c6;  /* L*80 */
+    --md-sys-color-on-primary: #303030;  /* L*20 */
+    --md-sys-color-primary-container: #474747;  /* L*30 */
+    --md-sys-color-on-primary-container: #e2e2e2;  /* L*90 */
+    --md-sys-color-secondary: #c6c6c6;  /* L*80 */
+    --md-sys-color-on-secondary: #303030;  /* L*20 */
+    --md-sys-color-secondary-container: #474747;  /* L*30 */
+    --md-sys-color-on-secondary-container: #e2e2e2;  /* L*90 */
+    --md-sys-color-tertiary: #c6c6c6;  /* L*80 */
+    --md-sys-color-on-tertiary: #303030;  /* L*20 */
+    --md-sys-color-tertiary-container: #474747;  /* L*30 */
+    --md-sys-color-on-tertiary-container: #e2e2e2;  /* L*90 */
+    --md-sys-color-error: #e2e2e2;  /* L*90: same as on-surface */
+    --md-sys-color-on-error: #313131;  /* L*20 */
+    --md-sys-color-error-container: #474747;  /* L*30 */
+    --md-sys-color-on-error-container: #e2e2e2;  /* L*90 */
+    --md-sys-color-surface: #141414;  /* L*6 */
+    --md-sys-color-surface-dim: #141414;  /* L*6 */
+    --md-sys-color-surface-bright: #393939;  /* L*24 */
+    --md-sys-color-surface-container-lowest: #0e0e0e;  /* L*4 */
+    --md-sys-color-surface-container-low: #1c1c1c;  /* L*10 */
+    --md-sys-color-surface-container: #202020;  /* L*12 */
+    --md-sys-color-surface-container-high: #2a2a2a;  /* L*17 */
+    --md-sys-color-surface-container-highest: #353535;  /* L*22 */
+    --md-sys-color-on-surface: #e2e2e2;  /* L*90 */
+    --md-sys-color-on-surface-variant: #c7c7c7;  /* L*80 */
+    --md-sys-color-outline: #919191;  /* L*60 */
+    --md-sys-color-outline-variant: #464646;  /* L*30 */
+    --md-sys-color-inverse-surface: #e2e2e2;  /* L*90 */
+    --md-sys-color-inverse-on-surface: #313131;  /* L*20 */
+    --md-sys-color-inverse-primary: #5e5e5e;  /* L*40 */
+  }
+}
+
+@media (min-width: 1200px) {
+  :root {
+    --nt-drawer-width: var(--nt-drawer-width-wide);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --md-sys-motion-duration-short2: 0ms;
+    --md-sys-motion-duration-short4: 0ms;
+    --md-sys-motion-duration-medium2: 0ms;
+    --md-sys-motion-duration-long2: 0ms;
+  }
+}
