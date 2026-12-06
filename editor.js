@@ -3010,6 +3010,8 @@
       renderWhitespace: "selection",
       tabSize: 4,
       insertSpaces: true,
+      // 行頭のインデントの中では、←→ で 1 段（4 文字）ずつ動く
+      stickyTabStops: true,
       detectIndentation: false,
       trimAutoWhitespace: true,
       bracketPairColorization: { enabled: true },
