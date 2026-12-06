@@ -4,7 +4,7 @@
   "description": "A Chrome extension for writing notes in YAML",
   "license": "MIT",
   "scripts": {
-    "test": "node --test \"test/**/*.test.js\"",
+    "test": "node --test test/lib/*.test.js test/ui/*.test.js",
     "package": "sh scripts/package.sh"
   }
 }
