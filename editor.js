@@ -3872,6 +3872,7 @@
 
   // 確定した「：」「:」を、YAML の区切りとして使える「: 」に直す
   function installYamlColonAssist() {
+    let composing = false;
     let converting = false;
 
     const convert = () => {
@@ -3920,10 +3921,19 @@
       }
     };
 
+    // 変換中にモデルを書き換えると IME の確定と二重に入力されるため、
+    // 確定してから直す
+    editor.onDidCompositionStart(() => {
+      composing = true;
+    });
     editor.onDidType((text) => {
+      if (composing) return;
       if (text.includes("：") || text.includes(":")) convert();
     });
-    editor.onDidCompositionEnd(convert);
+    editor.onDidCompositionEnd(() => {
+      composing = false;
+      convert();
+    });
   }
 
   function updateTheme() {
