@@ -2242,6 +2242,16 @@
     button.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
+  function stepTabSearchResultTab(direction) {
+    const groups = tabSearchSnapshot?.groups ?? [];
+    if (groups.length < 2) return false;
+    const current = groups.findIndex(({ tab }) => tab.id === tabSearchResultTabId);
+    const index = (Math.max(0, current) + direction + groups.length) % groups.length;
+    tabSearchPanelOpen = true;
+    selectTabSearchResultTab(index);
+    return true;
+  }
+
   function buildTabSearchResult(match, index) {
     const row = document.createElement("li");
     const button = document.createElement("button");
@@ -3860,7 +3870,7 @@
     }
   }
 
-  // 日本語入力で確定した「：」を、YAML の区切りとして使える「: 」に直す
+  // 確定した「：」「:」を、YAML の区切りとして使える「: 」に直す
   function installYamlColonAssist() {
     let converting = false;
 
@@ -3875,7 +3885,14 @@
       const position = selection.getPosition();
       const line = model.getLineContent(position.lineNumber);
       const column = position.column;
-      if (column < 2 || line[column - 2] !== "：") return;
+      if (column < 2) return;
+      const previous = line[column - 2];
+      if (previous !== "：" && previous !== ":") return;
+
+      // すでに直後の半角スペースがあるなら、全角コロンを半角に直すだけにする
+      const hasSpace = line[column - 1] === " ";
+      if (previous === ":" && hasSpace) return;
+      const text = hasSpace ? ":" : ": ";
 
       converting = true;
       try {
@@ -3888,10 +3905,15 @@
               position.lineNumber,
               column
             ),
-            text: ": ",
+            text,
             forceMoveMarkers: true,
           }],
-          [new monaco.Selection(position.lineNumber, column + 1, position.lineNumber, column + 1)]
+          [new monaco.Selection(
+            position.lineNumber,
+            column + text.length - 1,
+            position.lineNumber,
+            column + text.length - 1
+          )]
         );
       } finally {
         converting = false;
@@ -3899,7 +3921,7 @@
     };
 
     editor.onDidType((text) => {
-      if (text.includes("：")) convert();
+      if (text.includes("：") || text.includes(":")) convert();
     });
     editor.onDidCompositionEnd(convert);
   }
@@ -4082,6 +4104,19 @@
       ) {
         event.preventDefault();
         moveTabSearch(event.key === "ArrowDown" ? 1 : -1, { keepPanelOpen: true });
+      } else if (
+        (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        (event.target === els.tabSearchInput ||
+          (event.target instanceof Element &&
+            Boolean(event.target.closest(".tab-search-result"))))
+      ) {
+        if (stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1)) {
+          event.preventDefault();
+          if (event.target !== els.tabSearchInput) els.tabSearchInput.focus();
+        }
       }
     });
 
