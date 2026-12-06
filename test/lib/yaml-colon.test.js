@@ -46,3 +46,24 @@ test("no key, comments and other characters are left alone", () => {
   assert.equal(colonEdit("定義", 3), null);
   assert.equal(colonEdit("", 1), null);
 });
+
+const { dashEdit } = require("../../lib/yaml-colon.js");
+const dashed = (line) => dashEdit(line, line.length + 1);
+
+test("a long vowel mark or full-width hyphen at the line start becomes '- '", () => {
+  assert.deepEqual(dashed("ー"), { startColumn: 1, endColumn: 2, text: "- " });
+  assert.deepEqual(dashed("    ー"), { startColumn: 5, endColumn: 6, text: "- " });
+  assert.equal(dashed("\t－").text, "- ");
+});
+
+test("a space already after the dash is kept", () => {
+  assert.deepEqual(dashEdit("ー 項目", 2), { startColumn: 1, endColumn: 2, text: "-" });
+});
+
+test("dashes inside text, after a list marker, or half-width are left alone", () => {
+  assert.equal(dashed("ラーメン"), null);
+  assert.equal(dashed("値ー"), null);
+  assert.equal(dashed("- ー"), null);
+  assert.equal(dashed("-"), null);
+  assert.equal(dashEdit("", 1), null);
+});

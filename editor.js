@@ -4029,6 +4029,13 @@
   function installYamlColonAssist() {
     let composing = false;
     let converting = false;
+    // 直前の自動変換の跡。直後に打った空白 1 つを吸収するのに使う
+    let lastConversion = null;
+    const TRIGGERS = new Set(["：", "ー", "－"]);
+    const SPACES = new Set([" ", "　"]);
+
+    const editFor = (line, column) =>
+      NT.yamlColon.colonEdit(line, column) || NT.yamlColon.dashEdit(line, column);
 
     const convert = () => {
       if (converting || readOnlyMode) return;
@@ -4039,13 +4046,13 @@
       if (!selection.isEmpty()) return;
 
       const { lineNumber, column } = selection.getPosition();
-      const edit = NT.yamlColon.colonEdit(model.getLineContent(lineNumber), column);
+      const edit = editFor(model.getLineContent(lineNumber), column);
       if (!edit) return;
 
       const caret = edit.startColumn + edit.text.length;
       converting = true;
       try {
-        // 打った文字とは別の取り消し単位にして、⌘Z 1 回で「：」に戻せるようにする
+        // 打った文字とは別の取り消し単位にして、⌘Z 1 回で打った文字に戻せるようにする
         editor.pushUndoStop();
         editor.executeEdits(
           "yaml-colon",
@@ -4057,9 +4064,41 @@
           [new monaco.Selection(lineNumber, caret, lineNumber, caret)]
         );
         editor.pushUndoStop();
+        // 変換が空白を足したときだけ、続けて打つ空白を吸収する
+        lastConversion = edit.text.endsWith(" ")
+          ? { model, lineNumber, column: caret, versionId: model.getVersionId() }
+          : null;
       } finally {
         converting = false;
       }
+    };
+
+    // 「- 」「: 」と空白まで打つ癖があると、変換で入った空白と二重になる
+    // （日本語入力のままだと全角空白が入り、YAML として読めない）。変換の直後に
+    // 打った空白 1 つだけは入れない
+    const absorbSpace = () => {
+      const mark = lastConversion;
+      lastConversion = null;
+      if (!mark || converting || readOnlyMode) return false;
+      const model = editor.getModel();
+      const position = editor.getPosition();
+      if (model !== mark.model || !position) return false;
+      if (model.getVersionId() !== mark.versionId + 1) return false;
+      const { lineNumber, column } = position;
+      if (lineNumber !== mark.lineNumber || column !== mark.column + 1) return false;
+      if (!SPACES.has(model.getLineContent(lineNumber)[column - 2])) return false;
+      converting = true;
+      try {
+        editor.executeEdits(
+          "yaml-colon",
+          [{ range: new monaco.Range(lineNumber, column - 1, lineNumber, column), text: "" }],
+          [new monaco.Selection(lineNumber, column - 1, lineNumber, column - 1)]
+        );
+        editor.pushUndoStop();
+      } finally {
+        converting = false;
+      }
+      return true;
     };
 
     // 変換中にモデルを書き換えると IME の確定と二重に入力されるため、
@@ -4069,12 +4108,48 @@
     });
     editor.onDidType((text) => {
       if (composing) return;
-      if (text.includes("：")) convert();
+      if (text.length === 1 && SPACES.has(text) && absorbSpace()) return;
+      lastConversion = null;
+      if ([...text].some((char) => TRIGGERS.has(char))) convert();
     });
     editor.onDidCompositionEnd(() => {
       composing = false;
+      if (absorbSpace()) return;
       convert();
     });
+
+    // 日本語入力では「：」「ー」が変換中のまま残り、確定するまで直せない。変換中の
+    // 文字がそれ 1 文字だけで、確定すれば直る位置なら、その場で確定させる。
+    // ブラウザには確定させる命令がないので、入力欄のフォーカスを一瞬外す（Chrome は
+    // フォーカスが外れると変換中の文字を確定する）。かなを変換せずに打った
+    // 「ていぎ：」は、ひらがなのまま確定してしまうので触らない
+    // Monaco が入力欄でイベントを止めることがあるので、外側で先に（capture で）受ける。
+    // getDomNode() はモデルが入る前は null なので、常にある外枠に付ける
+    editor.getContainerDomNode().addEventListener(
+      "compositionupdate",
+      (event) => {
+        if (!TRIGGERS.has(event.data) || readOnlyMode || !wouldConvert(event.data)) return;
+        const textarea = event.target;
+        setTimeout(() => {
+          if (document.activeElement !== textarea) return;
+          textarea.blur();
+          editor.focus();
+        }, 0);
+      },
+      true
+    );
+
+    function wouldConvert(char) {
+      const model = editor.getModel();
+      const position = editor.getPosition();
+      if (!model || !position) return false;
+      const { lineNumber, column } = position;
+      const line = model.getLineContent(lineNumber);
+      // 変換中の文字がもうモデルに入っていれば、カーソルはその直後にある
+      if (line[column - 2] === char) return Boolean(editFor(line, column));
+      const typed = line.slice(0, column - 1) + char + line.slice(column - 1);
+      return Boolean(editFor(typed, column + 1));
+    }
   }
 
   function updateTheme() {
