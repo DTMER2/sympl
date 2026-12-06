@@ -78,6 +78,10 @@
         <path d="M20 12a8 8 0 1 1-2.34-5.66"/>
         <path d="M19 3.5V7h-3.5"/>
       </symbol>
+      <symbol id="i-open-tab" viewBox="0 0 24 24">
+        <path d="M14 4h6v6M20 4l-9 9"/>
+        <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>
+      </symbol>
       <symbol id="i-download" viewBox="0 0 24 24">
         <path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>
       </symbol>
@@ -169,6 +173,9 @@
             <span class="save-indicator" aria-hidden="true"></span>
             <span class="save-text">保存済み</span>
           </span>
+          <button type="button" class="icon-btn open-in-tab" id="open-in-tab" aria-label="タブで開く" title="タブで開く" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-open-tab"/></svg>
+          </button>
           <button type="button" class="tonal-btn save-export" id="save-export" hidden>
             <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
             <span>書き出す</span>
@@ -268,6 +275,16 @@
     </form>
   </dialog>
 
+  <dialog class="dialog lock-dialog" id="lock-dialog" aria-labelledby="lock-title" aria-describedby="lock-text">
+    <div class="dialog-body">
+      <h2 class="dialog-title" id="lock-title">別の画面で編集中です</h2>
+      <p class="dialog-text" id="lock-text">ノートはサイドパネルかほかのタブで開かれています。同時に編集すると内容が上書きされるため、ここでは編集できません。</p>
+      <div class="dialog-actions">
+        <button type="button" class="filled-btn" id="lock-reload">ここで編集する</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog class="dialog" id="rename-dialog" aria-labelledby="rename-title">
     <form method="dialog" class="dialog-body" id="rename-form">
       <h2 class="dialog-title" id="rename-title">タブ名を変更</h2>
@@ -334,9 +351,12 @@
   <script src="lib/storage.js"></script>
   <script src="lib/notes-store.js"></script>
   <script src="lib/yaml-list.js"></script>
+  <script src="lib/yaml-wrap.js"></script>
+  <script src="ui/monaco-wrap.js"></script>
   <script src="vendor/js-yaml/js-yaml.min.js"></script>
   <script src="vendor/monaco/vs/loader.js"></script>
   <script src="vault-client.js"></script>
+  <script src="lib/editor-lock.js"></script>
   <script src="editor.js"></script>
 </body>
 </html>

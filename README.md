@@ -1,9 +1,12 @@
 # Sympl
 
-YAML でノートを書く Chrome 拡張です。ツールバーのアイコンを押すと、ノートのページが開きます。
+YAML でノートを書く Chrome 拡張です。ツールバーのアイコンを押すと、サイドパネルでノートが開きます。
 
 ![Sympl](store/screenshot-1-light.png)
 
+- アイコンでサイドパネルに開く。アイコンを右クリックして「タブで開く」を選ぶと、タブでも開く
+- ショートカット Alt+S でもサイドパネルを開ける（`chrome://extensions/shortcuts` で変えられる）
+- 同時に編集できるのは 1 か所だけ。ほかの場所には案内が出て、「ここで編集する」を押すとそちらに切り替わる
 - ドキュメントごとに複数のタブを持てるノート
 - VS Code と同じエディタ（Monaco）による入力と、YAML の構文チェック
 - 空の `- ` で Enter / Backspace を押すと、1 段上の階層に戻る入力補助
@@ -32,10 +35,10 @@ npm run package      # ストアに出すのと同じ構成の zip を作る
 
 | パス | 内容 |
 | --- | --- |
-| `manifest.json`, `background.js` | 拡張の設定と、アイコンを押したときの処理 |
+| `manifest.json`, `background.js` | 拡張の設定と、アイコン・右クリックメニュー・サイドパネルまわりの処理 |
 | `editor.*`, `tokens.css` | ノートのページ |
 | `vault-client.js` | sympl-mcp との通信（Native Messaging） |
-| `lib/`, `ui/` | 保存形式、エラー処理、表示の部品 |
+| `lib/`, `ui/` | 保存形式、編集の排他、エラー処理、表示の部品 |
 | `vendor/` | Monaco Editor、js-yaml（各ライセンスを同梱） |
 | `store/` | ストアの掲載文と画像 |
 

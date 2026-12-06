@@ -33,6 +33,9 @@
     workspaceFallback: $("workspace-fallback"),
     loadErrorReload: $("load-error-reload"),
     saveExport: $("save-export"),
+    openInTab: $("open-in-tab"),
+    lockDialog: $("lock-dialog"),
+    lockReload: $("lock-reload"),
     openHelp: $("open-help"),
     docLayout: $("doc-layout"),
     noDoc: $("no-doc"),
@@ -262,6 +265,12 @@
     use.setAttribute("href", `#i-${name}`);
     svg.append(use);
     return svg;
+  }
+
+  // IME の変換中のキー（確定の Enter、取り消しの Esc）。入力欄の操作に使わない。
+  // keyCode 229 は、変換を確定した直後の keydown で isComposing が false になる環境のため
+  function isImeKey(event) {
+    return event.isComposing || event.keyCode === 229;
   }
 
   function isTextEntryTarget(target) {
@@ -549,7 +558,7 @@
   }
 
   async function reloadFromVault() {
-    if (!vaultMode || vaultLoadInProgress) return;
+    if (!vaultMode || vaultLoadInProgress || readOnlyMode) return;
 
     vaultLoadInProgress = true;
     const startRevision = revision;
@@ -613,7 +622,7 @@
   }
 
   function handleVaultChanged() {
-    if (!vaultMode) return;
+    if (!vaultMode || readOnlyMode) return;
     if (Date.now() < vaultWatchSuppressedUntil) return;
 
     if (saveInFlight || revision !== savedRevision) {
@@ -1412,7 +1421,7 @@
   }
 
   function scheduleSave() {
-    if (saveBlocked) return;
+    if (saveBlocked || readOnlyMode) return;
     saveRetryPaused = false;
     setSaveStatus("pending");
     clearTimeout(saveTimer);
@@ -2977,6 +2986,7 @@
   function createEditor() {
     editor = monaco.editor.create(els.editorHost, {
       model: null,
+      readOnly: readOnlyMode,
       theme: preferredTheme(),
       fontFamily: uiFont,
       fontSize: 15,
@@ -3028,6 +3038,8 @@
       suggest: { showWords: false },
     });
     installYamlListKeys();
+    // 「キー: 値」の折り返しを値の位置に揃え、折り返した行での IME の表示を直す
+    NT.monacoWrap?.install(editor, monaco);
 
     editor.onDidChangeCursorSelection(() => {
       updateCursorStatus();
@@ -3204,6 +3216,7 @@
 
     els.docSearch.addEventListener("input", renderRail);
     els.docSearch.addEventListener("keydown", (event) => {
+      if (isImeKey(event)) return;
       if (event.key === "Escape" && els.docSearch.value) {
         event.preventDefault();
         event.stopPropagation();
@@ -3213,7 +3226,7 @@
     });
 
     els.renameInput.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || event.isComposing) return;
+      if (event.key !== "Enter" || isImeKey(event)) return;
 
       event.preventDefault();
       const title = els.renameInput.value.trim();
@@ -3247,6 +3260,7 @@
     });
 
     els.docTitle.addEventListener("keydown", (event) => {
+      if (isImeKey(event)) return;
       if (event.key === "Enter") {
         event.preventDefault();
         els.docTitle.blur();
@@ -3408,7 +3422,7 @@
 
   function handleGlobalKeydown(event) {
     if (event.defaultPrevented) return;
-    if (event.isComposing || event.keyCode === 229) return;
+    if (isImeKey(event)) return;
 
     const target = event.target;
     const inEditor =
@@ -3527,11 +3541,121 @@
     }
   }
 
+  /* ---------- Surface (tab / side panel) and single-writer lock ---------- */
+
+  let readOnlyMode = false;
+  let stateLoaded = false;
+  let editorLock = null;
+  let currentTabId = null;
+  const hasRuntime = typeof chrome !== "undefined" && Boolean(chrome.runtime?.id);
+
+  async function detectSurface() {
+    let surface = "tab";
+    try {
+      if (typeof chrome !== "undefined" && chrome.tabs?.getCurrent) {
+        const tab = await chrome.tabs.getCurrent();
+        if (tab) currentTabId = tab.id ?? null;
+        else if (hasRuntime) surface = "panel";
+      }
+    } catch (error) {
+      NT.reportError(error, { boundary: "editor.surface", level: "debug" });
+    }
+    document.documentElement.dataset.surface = surface;
+    els.openInTab.hidden = !(surface === "panel" && hasRuntime);
+  }
+
+  async function openInTab() {
+    try {
+      captureActiveContent();
+      // 開いている書類・タブの切り替えも保存に含めるため、必ず書き込む
+      revision += 1;
+      await saveNow();
+      if (revision !== savedRevision || lastSaveError !== null) {
+        showSnackbar("保存できなかったため、タブで開けません。", "", null, 6000);
+        return;
+      }
+      const response = await chrome.runtime.sendMessage({
+        type: "sympl:open-in-tab",
+      });
+      if (response && response.ok === false) {
+        throw new Error("sympl:open-in-tab failed");
+      }
+      window.close();
+    } catch (error) {
+      NT.reportError(error, { boundary: "editor.surface" });
+      showSnackbar("タブで開けませんでした。", "", null, 6000);
+    }
+  }
+
+  function enterReadOnly() {
+    if (readOnlyMode) return;
+    readOnlyMode = true;
+    saveBlocked = true;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    clearTimeout(vaultReloadTimer);
+    vaultReloadTimer = null;
+    remotePending = false;
+    closeDrawer({ restoreFocus: false });
+    closeMenu({ restoreFocus: false });
+    for (const dialog of document.querySelectorAll("dialog[open]")) {
+      if (dialog !== els.lockDialog) dialog.close();
+    }
+    editor?.updateOptions({ readOnly: true });
+    els.docTitle.readOnly = true;
+    if (!els.lockDialog.open) els.lockDialog.showModal();
+    els.lockReload.focus();
+  }
+
+  async function releaseForNewerInstance() {
+    // 読み込み前（state が空）に保存すると、保存済みの内容を消しかねない
+    if (stateLoaded && loadError === null) {
+      captureActiveContent();
+      // 保存中ならその完了を待ち、続けて最新の内容をもう一度書く
+      await saveNow();
+    }
+    enterReadOnly();
+  }
+
+  function bindLockUi() {
+    els.lockReload.addEventListener("click", () => location.reload());
+    // Esc で閉じさせない（閉じると読み取り専用のまま編集できてしまう）
+    els.lockDialog.addEventListener("cancel", (event) => event.preventDefault());
+    els.openInTab.addEventListener("click", () => {
+      runInBackground(openInTab(), "editor.surface");
+    });
+    if (hasRuntime && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener((message) => {
+        if (
+          message?.type === "sympl:take-over" &&
+          document.documentElement.dataset.surface === "tab" &&
+          currentTabId !== null &&
+          message.tabId === currentTabId &&
+          readOnlyMode
+        ) {
+          location.reload();
+        }
+      });
+    }
+  }
+
   async function init() {
     // ショートカットの表記を OS に合わせる（macOS は ⌘⇧Z、Windows / Linux は Ctrl+Shift+Z）
     NT.ui.applyKeyLabels(document);
     updateVersion();
+    await detectSurface();
+    bindLockUi();
+
+    const lockApi = NT.editorLock;
+    if (lockApi?.create) {
+      editorLock = lockApi.create({
+        onRelease: releaseForNewerInstance,
+        onLost: enterReadOnly,
+      });
+      await editorLock.acquire();
+    }
     state = await loadState();
+    stateLoaded = true;
     applyInitialView();
 
     if (vaultMode) {

@@ -638,6 +638,11 @@ button {
   padding: 0 var(--space-4);
 }
 
+.open-in-tab {
+  flex: none;
+}
+
+.open-in-tab[hidden],
 .save-export[hidden],
 .vault-reconnect[hidden] {
   display: none;
@@ -1387,6 +1392,16 @@ body.image-resizing * {
   padding-top: var(--space-2);
 }
 
+/* Another window holds the editing lock: cannot be dismissed */
+.lock-dialog {
+  width: min(var(--nt-dialog-width), calc(100vw - var(--space-6)));
+}
+
+.lock-dialog::backdrop {
+  background: var(--md-sys-color-surface);
+  opacity: 0.88;
+}
+
 .dialog-note {
   margin: 0;
   color: var(--md-sys-color-on-surface-variant);
@@ -1654,6 +1669,18 @@ kbd {
 
   .status-bar {
     padding: var(--space-1) var(--space-2);
+  }
+}
+
+/* Side panel widths (320-480): keep the lock notice on two short lines */
+@media (max-width: 479px) {
+  .lock-dialog .dialog-body {
+    padding: var(--space-5);
+  }
+
+  .lock-dialog .dialog-title {
+    font-size: var(--md-sys-typescale-title-large-size);
+    line-height: var(--md-sys-typescale-title-large-line-height);
   }
 }
 

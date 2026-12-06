@@ -3,14 +3,23 @@
   "name": "Sympl",
   "short_name": "Sympl",
   "version": "1.0.0",
-  "description": "YAML で書くシンプルなノート。ツールバーのアイコンから開き、構文チェックと手元のフォルダへの保存に対応。",
+  "description": "YAML で書くシンプルなノート。アイコンでサイドパネルに開き、タブでも開ける。構文チェックと手元のフォルダへの保存に対応。",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "unlimitedStorage", "nativeMessaging"],
+  "permissions": ["storage", "unlimitedStorage", "nativeMessaging", "sidePanel", "contextMenus"],
+  "side_panel": {
+    "default_path": "editor.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+S" },
+      "description": "Sympl をサイドパネルで開く"
+    }
+  },
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Sympl を開く",
+    "default_title": "Sympl をサイドパネルで開く",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
