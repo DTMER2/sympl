@@ -3066,34 +3066,35 @@
     const { KeyCode } = monaco;
 
     // 空の配列項目（"- " だけの行）で Backspace / Enter を押すと、配列を抜けて
-    // 1 段上へ戻る。行き先は lib/yaml-list.js が決める
+    // 1 段上へ戻る。インデントだけの空行で Enter を押したときも、改行せずに
+    // その行のまま 1 段浅くする。行き先は lib/yaml-list.js が決める
     const onEmptyItem = editor.createContextKey("ntEmptyYamlItem", false);
+    const onBlankIndent = editor.createContextKey("ntBlankIndentLine", false);
     const updateEmptyItem = () => {
       const model = editor.getModel();
       const selections = editor.getSelections() ?? [];
       const selection = selections[0];
-      let value = false;
+      let item = false;
+      let blank = false;
       if (model && selections.length === 1 && selection.isEmpty()) {
         const line = model.getLineContent(selection.positionLineNumber);
-        value =
-          NT.yamlList.emptyItemAt(line) >= 0 &&
-          selection.positionColumn === line.length + 1;
+        const atEnd = selection.positionColumn === line.length + 1;
+        item = atEnd && NT.yamlList.emptyItemAt(line) >= 0;
+        blank = atEnd && NT.yamlList.blankIndentAt(line) > 0;
       }
-      onEmptyItem.set(value);
+      onEmptyItem.set(item);
+      onBlankIndent.set(blank);
     };
     editor.onDidChangeCursorSelection(updateEmptyItem);
     editor.onDidChangeModelContent(updateEmptyItem);
     editor.onDidChangeModel(updateEmptyItem);
 
-    const leaveEmptyItem = () => {
+    const replaceLine = (outdent) => {
       const model = editor.getModel();
       const position = editor.getPosition();
       if (!model || !position) return;
       const lineNumber = position.lineNumber;
-      const next = NT.yamlList.outdentEmptyItem(
-        model.getLinesContent(),
-        lineNumber - 1
-      );
+      const next = outdent(model.getLinesContent(), lineNumber - 1);
       if (next === null) return;
       const end = model.getLineMaxColumn(lineNumber);
       editor.pushUndoStop();
@@ -3104,13 +3105,19 @@
       );
       editor.pushUndoStop();
     };
+    const when = "editorTextFocus && !suggestWidgetVisible && !editorReadonly";
     for (const key of [KeyCode.Backspace, KeyCode.Enter]) {
       editor.addCommand(
         key,
-        leaveEmptyItem,
-        "ntEmptyYamlItem && editorTextFocus && !suggestWidgetVisible && !editorReadonly"
+        () => replaceLine(NT.yamlList.outdentEmptyItem),
+        `ntEmptyYamlItem && ${when}`
       );
     }
+    editor.addCommand(
+      KeyCode.Enter,
+      () => replaceLine(NT.yamlList.outdentBlankLine),
+      `ntBlankIndentLine && ${when}`
+    );
   }
 
   function updateTheme() {
