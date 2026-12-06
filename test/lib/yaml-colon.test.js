@@ -67,3 +67,65 @@ test("dashes inside text, after a list marker, or half-width are left alone", ()
   assert.equal(dashed("-"), null);
   assert.equal(dashEdit("", 1), null);
 });
+
+const { quoteKeyEdit } = require("../../lib/yaml-colon.js");
+const quoted = (line) => quoteKeyEdit(line)?.text ?? null;
+
+test("a key with a description that ends in a colon becomes one quoted key", () => {
+  assert.deepEqual(quoteKeyEdit("心不全: ポンプ機能の低下:"), {
+    text: '"心不全: ポンプ機能の低下":',
+    childIndent: 2,
+  });
+  assert.equal(quoted("a: b："), '"a: b":');
+  assert.equal(quoted("a: b: c:"), '"a: b: c":');
+  assert.equal(quoted("a: b :  "), '"a: b":');
+  assert.equal(quoted("a: b：　"), '"a: b":');
+});
+
+test("list markers stay in front, children go one unit deeper and past the key", () => {
+  assert.equal(quoteKeyEdit("a: b:", 4).childIndent, 4);
+  assert.deepEqual(quoteKeyEdit("  - a: b:", 4), { text: '  - "a: b":', childIndent: 6 });
+  assert.equal(quoteKeyEdit("- a: b:", 4).childIndent, 4);
+  assert.deepEqual(quoteKeyEdit("- - a: b:", 4), { text: '- - "a: b":', childIndent: 6 });
+});
+
+test("quotes and backslashes in the text are escaped", () => {
+  assert.equal(quoted('a: "b" c\\d:'.replace('"b"', 'x "b"')), '"a: x \\"b\\" c\\\\d":');
+});
+
+test("lines that are not 'key: description:' are left alone", () => {
+  assert.equal(quoted("a:"), null);
+  assert.equal(quoted("a: b"), null);
+  assert.equal(quoted("12：30："), null); // 区切りの「: 」がない
+  assert.equal(quoted("a: :"), null);
+  assert.equal(quoted("# a: b:"), null);
+  assert.equal(quoted("a: b # メモ:"), null);
+  assert.equal(quoted('"a": b:'), null); // 変換は 1 回まで
+  assert.equal(quoted('"a: b":'), null);
+  for (const value of ['"b"', "'b'", "|", ">", "[b]", "{b}", "&b", "*b", "!b"]) {
+    assert.equal(quoted(`a: ${value}:`), null, value);
+  }
+});
+
+const { unquoteKeyEdit } = require("../../lib/yaml-colon.js");
+const unquoted = (line) => unquoteKeyEdit(line)?.text ?? null;
+
+test("deleting the colon of a joined key takes the quotes off", () => {
+  assert.equal(unquoted('"心不全: ポンプ機能の低下":'), "心不全: ポンプ機能の低下");
+  assert.equal(unquoted('  - "a: b":  '), "  - a: b");
+  assert.equal(unquoted('"a: x \\"b\\" c\\\\d":'), 'a: x "b" c\\d');
+  for (const line of ['"a: b: c":', '- - "a: b":']) {
+    assert.equal(quoteKeyEdit(`${unquoted(line)}:`).text, line);
+  }
+});
+
+test("keys quoted for another reason keep their quotes", () => {
+  assert.equal(unquoted('"yes":'), null);
+  assert.equal(unquoted('"a:b":'), null);
+  assert.equal(unquoted('"a: b\\nc":'), null);
+  assert.equal(unquoted('"a: b # メモ":'), null);
+  assert.equal(unquoted('"a: |":'), null);
+  assert.equal(unquoted('"a: b"'), null);
+  assert.equal(unquoted("'a: b':"), null);
+  assert.equal(unquoted('"a: b": c'), null);
+});

@@ -3823,6 +3823,11 @@
           action: { indentAction: IndentAction.Indent },
         },
         {
+          // 引用符付きのキー（"a: b": のように中にコロンがあってもよい）
+          beforeText: /^(\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*:\s*$/,
+          action: { indentAction: IndentAction.Indent },
+        },
+        {
           beforeText: /^(\s*)[^#\s][^:]*:\s+[|>][+-]?\d*\s*$/,
           action: { indentAction: IndentAction.Indent },
         },
@@ -4031,6 +4036,12 @@
     let converting = false;
     // 直前の自動変換の跡。直後に打った空白 1 つを吸収するのに使う
     let lastConversion = null;
+    // その場で確定させた文字と、その変換の跡。同時に押したキー（「ー」と「＾」）が
+    // あると、日本語入力が確定済みの文字をもう一度変換中の文字として入れ直す
+    // ことがある（「- ー＾」）。その重なりを 1 文字消すのに使う
+    let forced = null;
+    let echo = null;
+    const ECHO_WINDOW_MS = 300;
     const TRIGGERS = new Set(["：", "ー", "－"]);
     const SPACES = new Set([" ", "　"]);
 
@@ -4064,6 +4075,11 @@
           [new monaco.Selection(lineNumber, caret, lineNumber, caret)]
         );
         editor.pushUndoStop();
+        const forcedChar = forced && performance.now() - forced.at < ECHO_WINDOW_MS ? forced.char : null;
+        forced = null;
+        echo = forcedChar
+          ? { model, lineNumber, column: caret, char: forcedChar, at: performance.now(), seen: false }
+          : null;
         // 変換が空白を足したときだけ、続けて打つ空白を吸収する
         lastConversion = edit.text.endsWith(" ")
           ? { model, lineNumber, column: caret, versionId: model.getVersionId() }
@@ -4114,9 +4130,33 @@
     });
     editor.onDidCompositionEnd(() => {
       composing = false;
+      if (dropEcho()) return;
       if (absorbSpace()) return;
       convert();
     });
+
+    // 変換の直後に、確定済みの文字が入れ直されていたら（「- ー＾」）、重なった
+    // 1 文字を消す（「- ＾」）。押した「＾」は残す
+    function dropEcho() {
+      const mark = echo;
+      if (!mark?.seen) return false;
+      echo = null;
+      const model = editor.getModel();
+      if (model !== mark.model || readOnlyMode) return false;
+      const { lineNumber, column } = mark;
+      if (lineNumber > model.getLineCount()) return false;
+      if (model.getLineContent(lineNumber)[column - 1] !== mark.char) return false;
+      converting = true;
+      try {
+        editor.executeEdits("yaml-colon", [
+          { range: new monaco.Range(lineNumber, column, lineNumber, column + 1), text: "" },
+        ]);
+        editor.pushUndoStop();
+      } finally {
+        converting = false;
+      }
+      return true;
+    }
 
     // 日本語入力では「：」「ー」が変換中のまま残り、確定するまで直せない。変換中の
     // 文字がそれ 1 文字だけで、確定すれば直る位置なら、その場で確定させる。
@@ -4128,8 +4168,17 @@
     editor.getContainerDomNode().addEventListener(
       "compositionupdate",
       (event) => {
-        if (!TRIGGERS.has(event.data) || readOnlyMode || !wouldConvert(event.data)) return;
+        if (readOnlyMode) return;
         const textarea = event.target;
+        const data = event.data ?? "";
+        const recentEcho = echo && !echo.seen && performance.now() - echo.at < ECHO_WINDOW_MS;
+        if (recentEcho && data.length > 1 && data.startsWith(echo.char)) {
+          // 入れ直された「ー＾」も確定させ、確定したら dropEcho で重なりを消す
+          echo.seen = true;
+        } else {
+          if (!TRIGGERS.has(data) || !wouldConvert(data)) return;
+          forced = { char: data, at: performance.now() };
+        }
         setTimeout(() => {
           if (document.activeElement !== textarea) return;
           textarea.blur();
@@ -4146,10 +4195,97 @@
       const { lineNumber, column } = position;
       const line = model.getLineContent(lineNumber);
       // 変換中の文字がもうモデルに入っていれば、カーソルはその直後にある
-      if (line[column - 2] === char) return Boolean(editFor(line, column));
-      const typed = line.slice(0, column - 1) + char + line.slice(column - 1);
-      return Boolean(editFor(typed, column + 1));
+      const inModel = line[column - 2] === char;
+      const typed = inModel ? line : line.slice(0, column - 1) + char + line.slice(column - 1);
+      const after = inModel ? column : column + 1;
+      if (editFor(typed, after)) return true;
+      // 「a: b：」の行末の「：」は文字を変えないが、確定しておかないと、Enter の
+      // 1 回目が日本語入力の確定に使われて、キーにまとめる変換が効かない
+      return char === "：" && !typed.slice(after - 1).trim() && Boolean(NT.yamlColon.quoteKeyEdit(typed));
     }
+
+    installQuoteKey();
+  }
+
+  // 「a: b」に子は付けられない（YAML ではキーの値は文字か子のどちらか）。行末に
+  // もう 1 つコロンを打って Enter を押したら、行全体を 1 つのキー「"a: b":」にして、
+  // 次の行を子の字下げにする。⌘Z 1 回目でキーの変換だけ、2 回目で改行も戻る。
+  // そのキーの末尾の「:」を Backspace で消したら、引用符も外して「a: b」に戻す
+  function installQuoteKey() {
+    const onQuoteKey = editor.createContextKey("ntQuoteKeyLine", false);
+    const onUnquoteKey = editor.createContextKey("ntUnquoteKeyLine", false);
+    const update = () => {
+      const model = editor.getModel();
+      const selections = editor.getSelections() ?? [];
+      const selection = selections[0];
+      let quote = false;
+      let unquote = false;
+      if (model && selections.length === 1 && selection.isEmpty()) {
+        const line = model.getLineContent(selection.positionLineNumber);
+        const before = line.slice(0, selection.positionColumn - 1);
+        const atEnd = !line.slice(selection.positionColumn - 1).trim();
+        quote = atEnd && Boolean(NT.yamlColon.quoteKeyEdit(line));
+        unquote = atEnd && before.endsWith(":") && Boolean(NT.yamlColon.unquoteKeyEdit(line));
+      }
+      onQuoteKey.set(quote);
+      onUnquoteKey.set(unquote);
+    };
+    editor.onDidChangeCursorSelection(update);
+    editor.onDidChangeModelContent(update);
+    editor.onDidChangeModel(update);
+
+    editor.addCommand(
+      monaco.KeyCode.Enter,
+      () => {
+        const model = editor.getModel();
+        const position = editor.getPosition();
+        if (!model || !position) return;
+        const { lineNumber } = position;
+        const unit = model.getOptions().indentSize;
+        const edit = NT.yamlColon.quoteKeyEdit(model.getLineContent(lineNumber), unit);
+        if (!edit) return;
+        const end = model.getLineMaxColumn(lineNumber);
+        const indent = " ".repeat(edit.childIndent);
+        const child = new monaco.Selection(lineNumber + 1, indent.length + 1, lineNumber + 1, indent.length + 1);
+        editor.pushUndoStop();
+        editor.executeEdits(
+          "yaml-quote-key",
+          [{ range: new monaco.Range(lineNumber, end, lineNumber, end), text: `\n${indent}` }],
+          [child]
+        );
+        editor.pushUndoStop();
+        editor.executeEdits(
+          "yaml-quote-key",
+          [{ range: new monaco.Range(lineNumber, 1, lineNumber, end), text: edit.text }],
+          [child]
+        );
+        editor.pushUndoStop();
+        editor.revealLine(lineNumber + 1);
+      },
+      "ntQuoteKeyLine && editorTextFocus && !suggestWidgetVisible && !editorReadonly"
+    );
+
+    editor.addCommand(
+      monaco.KeyCode.Backspace,
+      () => {
+        const model = editor.getModel();
+        const position = editor.getPosition();
+        if (!model || !position) return;
+        const { lineNumber } = position;
+        const edit = NT.yamlColon.unquoteKeyEdit(model.getLineContent(lineNumber));
+        if (!edit) return;
+        const end = model.getLineMaxColumn(lineNumber);
+        const caret = edit.text.length + 1;
+        editor.pushUndoStop();
+        editor.executeEdits(
+          "yaml-quote-key",
+          [{ range: new monaco.Range(lineNumber, 1, lineNumber, end), text: edit.text }],
+          [new monaco.Selection(lineNumber, caret, lineNumber, caret)]
+        );
+        editor.pushUndoStop();
+      },
+      "ntUnquoteKeyLine && editorTextFocus && !suggestWidgetVisible && !editorReadonly"
+    );
   }
 
   function updateTheme() {
