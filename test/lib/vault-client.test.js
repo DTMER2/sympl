@@ -200,3 +200,95 @@ test("a real disconnect is not marked as superseded", async (t) => {
   ports[0].drop();
   await assert.rejects(saving, (e) => e.code === "HOST_UNAVAILABLE" && client.isSuperseded(e) === false);
 });
+
+test("getLocation() returns the host location and updates the root", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+
+  const pending = client.getLocation();
+  const request = ports[0].sent.at(-1);
+  assert.equal(request.op, "getLocation");
+  ports[0].emit({
+    id: request.id,
+    ok: true,
+    data: {
+      base: "custom",
+      rootName: "Notes",
+      path: "/vault/Notes",
+      root: "/vault/Notes",
+      iCloudAvailable: false,
+      envOverride: false,
+    },
+  });
+
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(result.value.base, "custom");
+  assert.equal(client.getRoot(), "/vault/Notes");
+});
+
+test("getLocation() returns an AppError result instead of throwing", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+
+  const pending = client.getLocation();
+  const request = ports[0].sent.at(-1);
+  ports[0].emit({
+    id: request.id,
+    ok: false,
+    error: { code: "IO_ERROR", message: "読めません" },
+  });
+
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "PROTOCOL");
+  assert.equal(result.error.message, "読めません");
+});
+
+test("setLocation() sends the location and adopts the new root", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+
+  const pending = client.setLocation({ base: "icloud", rootName: "YAML Notes" });
+  const request = ports[0].sent.at(-1);
+  assert.equal(request.op, "setLocation");
+  assert.equal(request.base, "icloud");
+  assert.equal(request.rootName, "YAML Notes");
+  ports[0].emit({
+    id: request.id,
+    ok: true,
+    data: {
+      base: "icloud",
+      rootName: "YAML Notes",
+      path: "/iCloud/YAML Notes",
+      root: "/iCloud/YAML Notes",
+      iCloudAvailable: true,
+      envOverride: false,
+    },
+  });
+
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(result.value.root, "/iCloud/YAML Notes");
+  assert.equal(client.getRoot(), "/iCloud/YAML Notes");
+  assert.equal(ports[0].sent.at(-1).op, "watch");
+});
+
+test("setLocation() keeps the host CONFLICT code available to the caller", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+
+  const pending = client.setLocation({ base: "custom", path: "/vault/Notes" });
+  const request = ports[0].sent.at(-1);
+  ports[0].emit({
+    id: request.id,
+    ok: false,
+    error: { code: "CONFLICT", message: "既にノートがあります" },
+  });
+
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "PROTOCOL");
+  assert.equal(result.error.message, "既にノートがあります");
+  assert.equal(result.error.cause?.error?.code, "CONFLICT");
+});

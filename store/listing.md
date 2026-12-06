@@ -33,7 +33,7 @@ Sympl は、ノートを YAML で書くための Chrome 拡張です。ツール
 ・入力が止まって 10 秒後に自動保存
 
 ■ 保存先
-ノートはこのブラウザの中に保存されます。外部のサーバーには送りません。
+ノートはこのブラウザの中に保存されます。外部のサーバーには送りません。sympl-mcp を入れると、左下の「保存先」から iCloud Drive・ドキュメント・その他のフォルダを選べます（iCloud Drive を選ぶと、ほかの Mac や iPhone の「ファイル」から読めます）。
 
 ■ AI との連携（任意）
 無料の sympl-mcp（https://github.com/lactam6/sympl-mcp）を入れると、ノートを PC のフォルダに YAML ファイルとして保存し、Claude Code などの AI から MCP で読み書きできます（macOS / Linux）。
