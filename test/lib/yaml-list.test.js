@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { emptyItemAt, outdentEmptyItem, blankIndentAt, outdentBlankLine } = require("../../lib/yaml-list.js");
+const { emptyItemAt, outdentEmptyItem, blankIndentAt, outdentBlankLine, separatorEdit } = require("../../lib/yaml-list.js");
 
 // lines: the tab's lines; the last one is the empty item the cursor is on
 function outdent(text) {
@@ -126,4 +126,11 @@ test("comments and blank lines above are skipped; no owner goes to column 0", ()
   assert.equal(outdentBlank("    "), "");
   assert.equal(outdentBlank("a: 1"), null);
   assert.equal(outdentBlank("a:\n"), null);
+});
+
+test("separatorEdit replaces a blank line and inserts after any other line", () => {
+  assert.deepEqual(separatorEdit([""], 0), { replace: true, text: "---\n" });
+  assert.deepEqual(separatorEdit(["a: 1", "    "], 1), { replace: true, text: "---\n" });
+  assert.deepEqual(separatorEdit(["a: 1"], 0), { replace: false, text: "\n---\n" });
+  assert.deepEqual(separatorEdit(["    - x"], 0), { replace: false, text: "\n---\n" });
 });

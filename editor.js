@@ -3118,6 +3118,34 @@
       () => replaceLine(NT.yamlList.outdentBlankLine),
       `ntBlankIndentLine && ${when}`
     );
+
+    // ⌘J / Ctrl+J: 区切り線（---）を入れる。空行（空白だけの行も）はその行を
+    // --- に置き換え、それ以外の行はその下に --- を入れて、次の行へ進む
+    editor.addCommand(
+      monaco.KeyMod.CtrlCmd | KeyCode.KeyJ,
+      insertSeparator,
+      "editorTextFocus && !editorReadonly"
+    );
+  }
+
+  function insertSeparator() {
+    const model = editor.getModel();
+    const position = editor.getPosition();
+    if (!model || !position) return;
+    const lineNumber = position.lineNumber;
+    const { replace, text } = NT.yamlList.separatorEdit(
+      model.getLinesContent(),
+      lineNumber - 1
+    );
+    const end = model.getLineMaxColumn(lineNumber);
+    const range = new monaco.Range(lineNumber, replace ? 1 : end, lineNumber, end);
+    const next = lineNumber + (replace ? 1 : 2);
+    editor.pushUndoStop();
+    editor.executeEdits("yaml-separator", [{ range, text }], [
+      new monaco.Selection(next, 1, next, 1),
+    ]);
+    editor.pushUndoStop();
+    editor.revealLine(next);
   }
 
   function updateTheme() {
