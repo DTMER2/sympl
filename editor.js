@@ -61,6 +61,8 @@
     tabSearchNext: $("tab-search-next"),
     tabSearchPanel: $("tab-search-panel"),
     tabSearchEmpty: $("tab-search-empty"),
+    tabSearchResultTabs: $("tab-search-result-tabs"),
+    tabSearchResultPane: $("tab-search-result-pane"),
     tabSearchResults: $("tab-search-results"),
     tabSearchPages: $("tab-search-pages"),
     tabSearchPagePrev: $("tab-search-page-prev"),
@@ -156,7 +158,9 @@
   let tabSearchIndex = -1;
   let tabSearchSnapshot = null;
   let tabSearchPage = 0;
+  let tabSearchResultTabId = null;
   let tabSearchPanelOpen = false;
+  let tabSearchRenderedTabs = null;
   let tabSearchRenderedPage = null;
   let tabSearchDecorations = null;
   // 読み込み・保存の失敗（AppError）。null なら正常
@@ -2052,7 +2056,9 @@
     tabSearchIndex = -1;
     tabSearchSnapshot = null;
     tabSearchPage = 0;
+    tabSearchResultTabId = null;
     tabSearchPanelOpen = open;
+    tabSearchRenderedTabs = null;
     tabSearchRenderedPage = null;
     if (open) {
       refreshTabSearch();
@@ -2087,6 +2093,7 @@
     tabSearchSnapshot = {
       query,
       tabs: tabs.map(({ id, title, content }) => ({ id, title, content })),
+      groups: [],
     };
     if (reset) tabSearchPage = 0;
 
@@ -2094,6 +2101,7 @@
     if (query) {
       const pattern = new RegExp(escapeRegExp(query), "giu");
       for (const tab of tabSearchSnapshot.tabs) {
+        const start = matches.length;
         const lines = tab.content.split(/\r\n|\r|\n/);
         tab.lines = lines;
         for (let i = 0; i < lines.length; i++) {
@@ -2106,6 +2114,9 @@
               length: match[0].length,
             });
           }
+        }
+        if (matches.length > start) {
+          tabSearchSnapshot.groups.push({ tab, start, end: matches.length });
         }
       }
     }
@@ -2139,9 +2150,23 @@
     );
     if (els.tabSearchPanel.hidden) return;
 
-    const pageCount = Math.ceil(tabSearchMatches.length / TAB_SEARCH_PAGE_SIZE);
+    const groups = tabSearchSnapshot.groups;
+    let tabIndex = groups.findIndex(({ tab }) => tab.id === tabSearchResultTabId);
+    if (tabIndex === -1) {
+      tabIndex = Math.max(0, groups.findIndex(({ tab }) => tab.id === getActiveTab()?.id));
+      tabSearchResultTabId = groups[tabIndex]?.tab.id ?? null;
+      tabSearchPage = 0;
+    }
+
+    els.tabSearchEmpty.hidden = groups.length > 0;
+    els.tabSearchResultTabs.hidden = !groups.length;
+    els.tabSearchResultPane.hidden = !groups.length;
+    if (!groups.length) return;
+
+    renderTabSearchResultTabs(groups, tabIndex);
+    const group = groups[tabIndex];
+    const pageCount = Math.ceil((group.end - group.start) / TAB_SEARCH_PAGE_SIZE);
     tabSearchPage = Math.min(tabSearchPage, Math.max(0, pageCount - 1));
-    els.tabSearchEmpty.hidden = pageCount > 0;
     els.tabSearchPages.hidden = pageCount < 2;
     els.tabSearchPageNumber.textContent = `${tabSearchPage + 1}/${pageCount}`;
     els.tabSearchPagePrev.setAttribute("aria-disabled", String(tabSearchPage === 0));
@@ -2149,17 +2174,18 @@
 
     if (
       tabSearchRenderedPage?.snapshot !== tabSearchSnapshot ||
+      tabSearchRenderedPage?.tabIndex !== tabIndex ||
       tabSearchRenderedPage?.page !== tabSearchPage
     ) {
       const fragment = document.createDocumentFragment();
-      const start = tabSearchPage * TAB_SEARCH_PAGE_SIZE;
-      const end = Math.min(start + TAB_SEARCH_PAGE_SIZE, tabSearchMatches.length);
+      const start = group.start + tabSearchPage * TAB_SEARCH_PAGE_SIZE;
+      const end = Math.min(start + TAB_SEARCH_PAGE_SIZE, group.end);
       for (let index = start; index < end; index++) {
         fragment.append(buildTabSearchResult(tabSearchMatches[index], index));
       }
       els.tabSearchResults.replaceChildren(fragment);
       els.tabSearchResults.scrollTop = 0;
-      tabSearchRenderedPage = { snapshot: tabSearchSnapshot, page: tabSearchPage };
+      tabSearchRenderedPage = { snapshot: tabSearchSnapshot, tabIndex, page: tabSearchPage };
     }
 
     for (const button of els.tabSearchResults.querySelectorAll("button")) {
@@ -2169,16 +2195,59 @@
     }
   }
 
+  function renderTabSearchResultTabs(groups, tabIndex) {
+    if (tabSearchRenderedTabs !== tabSearchSnapshot) {
+      const fragment = document.createDocumentFragment();
+      groups.forEach(({ tab, start, end }, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tab-search-result-tab";
+        button.id = `tab-search-result-tab-${index}`;
+        button.dataset.resultTabIndex = String(index);
+        button.setAttribute("role", "tab");
+        button.setAttribute("aria-controls", els.tabSearchResultPane.id);
+        button.setAttribute("aria-label", `${tab.title}、${end - start}件`);
+        const title = document.createElement("span");
+        title.className = "tab-search-result-tab-title";
+        title.textContent = tab.title;
+        const badge = document.createElement("span");
+        badge.className = "tab-search-result-badge";
+        badge.textContent = String(end - start);
+        button.append(title, badge);
+        fragment.append(button);
+      });
+      els.tabSearchResultTabs.replaceChildren(fragment);
+      tabSearchRenderedTabs = tabSearchSnapshot;
+    }
+    const buttons = els.tabSearchResultTabs.children;
+    for (let index = 0; index < buttons.length; index++) {
+      const selected = index === tabIndex;
+      buttons[index].tabIndex = selected ? 0 : -1;
+      buttons[index].setAttribute("aria-selected", String(selected));
+    }
+    const current = buttons[tabIndex];
+    els.tabSearchResultPane.setAttribute("aria-labelledby", current.id);
+  }
+
+  function selectTabSearchResultTab(index, { focus = false } = {}) {
+    const group = tabSearchSnapshot.groups[index];
+    if (!group) return;
+    if (tabSearchResultTabId !== group.tab.id) {
+      tabSearchResultTabId = group.tab.id;
+      tabSearchPage = 0;
+      renderTabSearchPanel();
+    }
+    const button = els.tabSearchResultTabs.children[index];
+    if (focus) button.focus();
+    button.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
   function buildTabSearchResult(match, index) {
     const row = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "tab-search-result";
     button.dataset.resultIndex = String(index);
-
-    const title = document.createElement("span");
-    title.className = "tab-search-result-title";
-    title.textContent = match.tab.title;
 
     const preview = document.createElement("span");
     preview.className = "tab-search-preview";
@@ -2214,7 +2283,7 @@
       line.append(number, content);
       preview.append(line);
     }
-    button.append(title, preview);
+    button.append(preview);
     row.append(button);
     return row;
   }
@@ -2269,7 +2338,9 @@
     const range = tabSearchRange(match);
     editor.setSelection(range);
     tabSearchIndex = index;
-    tabSearchPage = Math.floor(index / TAB_SEARCH_PAGE_SIZE);
+    tabSearchResultTabId = tabId;
+    const group = tabSearchSnapshot.groups.find(({ tab }) => tab.id === tabId);
+    tabSearchPage = Math.floor((index - group.start) / TAB_SEARCH_PAGE_SIZE);
     if (els.tabSearchPanel.contains(document.activeElement)) els.tabSearchInput.focus();
     tabSearchPanelOpen = false;
     renderTabSearchCount();
@@ -2280,6 +2351,8 @@
     tabSearchPanelOpen = open;
     renderTabSearchPanel();
     if (open) {
+      els.tabSearchResultTabs.querySelector('[aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
       els.tabSearchResults.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     }
   }
@@ -3909,6 +3982,26 @@
       moveTabSearch(1);
     });
     els.tabSearchPrev.addEventListener("click", () => moveTabSearch(-1));
+    els.tabSearchResultTabs.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const tab = target.closest("button[data-result-tab-index]");
+      if (tab) selectTabSearchResultTab(Number(tab.dataset.resultTabIndex));
+    });
+    els.tabSearchResultTabs.addEventListener("keydown", (event) => {
+      const index = Number(event.target.dataset?.resultTabIndex);
+      if (!Number.isInteger(index)) return;
+      const total = tabSearchSnapshot.groups.length;
+      const positions = {
+        ArrowLeft: (index - 1 + total) % total,
+        ArrowRight: (index + 1) % total,
+        Home: 0,
+        End: total - 1,
+      };
+      if (!Object.hasOwn(positions, event.key)) return;
+      event.preventDefault();
+      selectTabSearchResultTab(positions[event.key], { focus: true });
+    });
     els.tabSearchResults.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof Element)) return;

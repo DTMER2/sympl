@@ -191,11 +191,14 @@
               </button>
               <div class="tab-search-panel" id="tab-search-panel" hidden>
                 <p class="tab-search-empty" id="tab-search-empty" hidden>一致する箇所がありません</p>
-                <ul class="tab-search-results" id="tab-search-results" aria-label="検索結果"></ul>
-                <div class="tab-search-pages" id="tab-search-pages" hidden>
-                  <button type="button" class="text-btn" id="tab-search-page-prev">前の結果</button>
-                  <span id="tab-search-page-number"></span>
-                  <button type="button" class="text-btn" id="tab-search-page-next">次の結果</button>
+                <div class="tab-search-result-tabs" id="tab-search-result-tabs" role="tablist" aria-label="一致するタブ" hidden></div>
+                <div class="tab-search-result-pane" id="tab-search-result-pane" role="tabpanel" hidden>
+                  <ul class="tab-search-results" id="tab-search-results" aria-label="検索結果"></ul>
+                  <div class="tab-search-pages" id="tab-search-pages" hidden>
+                    <button type="button" class="text-btn" id="tab-search-page-prev">前の結果</button>
+                    <span id="tab-search-page-number"></span>
+                    <button type="button" class="text-btn" id="tab-search-page-next">次の結果</button>
+                  </div>
                 </div>
               </div>
             </form>

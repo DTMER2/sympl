@@ -725,7 +725,8 @@ button {
   padding: var(--space-2);
   overflow: hidden;
   border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-large);
+  /* Keep the same curvature as the pill-shaped search field above. */
+  border-radius: calc(var(--space-12) / 2);
   background: var(--md-sys-color-surface-container);
   box-shadow: var(--md-sys-elevation-2);
   animation: tab-search-panel-enter var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
@@ -738,6 +739,8 @@ button {
 
 .tab-search-panel[hidden],
 .tab-search-empty[hidden],
+.tab-search-result-tabs[hidden],
+.tab-search-result-pane[hidden],
 .tab-search-pages[hidden] {
   display: none;
 }
@@ -749,12 +752,84 @@ button {
   font-size: var(--md-sys-typescale-body-small-size);
 }
 
+.tab-search-result-tabs {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  padding: var(--space-0-5);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.tab-search-result-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-search-result-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: var(--md-ref-typeface-weight-medium);
+  cursor: pointer;
+}
+
+.tab-search-result-tab:hover {
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.tab-search-result-tab[aria-selected="true"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.tab-search-result-tab:focus-visible {
+  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+}
+
+.tab-search-result-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-search-result-badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: var(--space-5);
+  height: var(--space-5);
+  padding: 0 var(--space-1);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-search-result-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .tab-search-results {
   display: grid;
-  gap: var(--space-1);
   min-height: 0;
   margin: 0;
-  padding: 0;
+  /* The bottom gap under the last result matches the row's side inset. */
+  padding: 0 0 var(--space-1-5);
   overflow: auto;
   overscroll-behavior: contain;
   list-style: none;
@@ -765,7 +840,7 @@ button {
   gap: var(--space-1);
   width: 100%;
   min-width: 0;
-  padding: var(--space-2);
+  padding: var(--space-0-5) var(--space-2);
   border: 0;
   border-radius: var(--md-sys-shape-corner-small);
   background: transparent;
@@ -783,16 +858,10 @@ button {
   outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
 }
 
-.tab-search-result-title,
 .tab-search-line-content {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
-}
-
-.tab-search-result-title {
-  font-size: var(--md-sys-typescale-label-medium-size);
-  font-weight: var(--md-ref-typeface-weight-medium);
 }
 
 .tab-search-preview {
