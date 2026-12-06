@@ -372,6 +372,44 @@
     return result.data;
   }
 
+  // 設定画面用。保存先の種類（icloud / documents / custom）と root を返す。
+  async function getLocation() {
+    try {
+      const result = await request("getLocation", {}, 10000);
+      if (!result?.ok) {
+        return E.err(responseError(result, "保存先を読み込めません"));
+      }
+      available = true;
+      root = result.data?.root || root;
+      emitStatus();
+      return E.ok(result.data);
+    } catch (error) {
+      return E.err(
+        toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY)
+      );
+    }
+  }
+
+  // base: icloud | documents | custom。custom のときは path を使う。
+  // 既にノートがある保存先へは confirm: true を付けたときだけ切り替える。
+  async function setLocation(location) {
+    try {
+      const result = await request("setLocation", location, 30000);
+      if (!result?.ok) {
+        return E.err(responseError(result, "保存先を変更できません"));
+      }
+      available = true;
+      root = result.data?.root || root;
+      ensureWatch();
+      emitStatus();
+      return E.ok(result.data);
+    } catch (error) {
+      return E.err(
+        toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY)
+      );
+    }
+  }
+
   function onChange(handler) {
     if (typeof handler !== "function") return () => false;
     changeHandlers.add(handler);
@@ -428,6 +466,8 @@
     getImage,
     saveImage,
     listImages,
+    getLocation,
+    setLocation,
     onChange,
     onStatus,
     disconnect,

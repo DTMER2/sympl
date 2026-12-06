@@ -4,10 +4,7 @@
  * Both newtab (styles.css) and the YAML editor (editor.css) read only these
  * custom properties. Raw values live here and nowhere else.
  *
- * Color: grayscale only. Every role keeps the tone (CIELAB L*) of the M3
- * baseline scheme it came from, with chroma 0, so contrast ratios between
- * roles are unchanged. Error states are told apart by icon and wording,
- * not by hue.
+ * The interface uses grayscale roles, with color for YAML and save status.
  */
 
 :root {
@@ -27,6 +24,13 @@
   --md-sys-color-tertiary-container: #e2e2e2;  /* L*90 */
   --md-sys-color-on-tertiary-container: #1c1c1c;  /* L*10 */
   --md-sys-color-error: #1c1c1c;  /* L*10: same as on-surface, so destructive items never look disabled */
+  --md-sys-color-success: #216b37;
+  --nt-color-status-error: #b3261e;
+  --nt-color-search-match: #ffe7a8;
+  --nt-color-search-on-match: #332100;
+  --nt-color-search-current: #ffc653;
+  --nt-color-search-on-current: #332100;
+  --nt-color-search-ring: #865100;
   --md-sys-color-on-error: #ffffff;  /* L*100 */
   --md-sys-color-error-container: #e2e2e2;  /* L*90 */
   --md-sys-color-on-error-container: #1b1b1b;  /* L*10 */
@@ -192,16 +196,13 @@
   --nt-tab-height: 48px;
   --nt-tab-min-width: 96px;
   --nt-tab-max-width: 240px;
-  --nt-editor-max-width: 1120px;
   --nt-status-bar-height: 32px;
   --nt-dialog-width: 560px;
   --nt-dialog-min-width: 280px;
-  --nt-dialog-preview-width: 1040px;
   --nt-menu-min-width: 200px;
   --nt-snackbar-max-width: 560px;
   --nt-snackbar-min-height: 48px;
   --nt-text-field-height: 56px;
-  --nt-note-image-width: 360px;
   --nt-empty-max-width: 440px;
   --nt-empty-icon-size: 64px;
   --nt-viewport-gutter: var(--space-8);
@@ -222,6 +223,12 @@
     --md-sys-color-tertiary-container: #474747;  /* L*30 */
     --md-sys-color-on-tertiary-container: #e2e2e2;  /* L*90 */
     --md-sys-color-error: #e2e2e2;  /* L*90: same as on-surface */
+    --md-sys-color-success: #83d899;
+    --nt-color-status-error: #ffb4ab;
+    --nt-color-search-match: #6b4f1b;
+    --nt-color-search-on-match: #fff3cd;
+    --nt-color-search-current: #ffd377;
+    --nt-color-search-ring: #ffdf99;
     --md-sys-color-on-error: #313131;  /* L*20 */
     --md-sys-color-error-container: #474747;  /* L*30 */
     --md-sys-color-on-error-container: #e2e2e2;  /* L*90 */

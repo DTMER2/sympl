@@ -9,9 +9,14 @@
   const IMAGE_STORE_NAME = "images";
   const IMAGE_MAX_DIMENSION = 2000;
   const IMAGE_DEFAULT_WIDTH = 640;
+  const IMAGE_MIN_WIDTH = 120;
+  const IMAGE_ZONE_PADDING = 16;
+  const TAB_SEARCH_PAGE_SIZE = 30;
+  const TAB_SEARCH_DECORATION_LIMIT = 2000;
   // 編集が止まってから保存するまでの時間。Vault 同期と打鍵がぶつからないよう長めにとる
   const SAVE_DELAY = 10000;
   const VALIDATION_DELAY = 320;
+  const LOCATION_SUBMIT_LABEL = "この保存先を使う";
   const notesStore = NT.notesStore;
   const DEFAULT_DOC_TITLE = notesStore.DEFAULT_DOC_TITLE;
 
@@ -37,6 +42,7 @@
     lockDialog: $("lock-dialog"),
     lockReload: $("lock-reload"),
     openHelp: $("open-help"),
+    openLocation: $("open-location"),
     docLayout: $("doc-layout"),
     noDoc: $("no-doc"),
     noDocTitle: $("no-doc-title"),
@@ -47,7 +53,27 @@
     drawerScrim: $("drawer-scrim"),
     workspace: $("workspace"),
     docTitle: $("doc-title"),
+    tabSearch: $("tab-search"),
+    tabSearchInput: $("tab-search-input"),
+    tabSearchCount: $("tab-search-count"),
+    toggleTabSearchResults: $("toggle-tab-search-results"),
+    tabSearchPrev: $("tab-search-prev"),
+    tabSearchNext: $("tab-search-next"),
+    tabSearchPanel: $("tab-search-panel"),
+    tabSearchEmpty: $("tab-search-empty"),
+    tabSearchResults: $("tab-search-results"),
+    tabSearchPages: $("tab-search-pages"),
+    tabSearchPagePrev: $("tab-search-page-prev"),
+    tabSearchPageNext: $("tab-search-page-next"),
+    tabSearchPageNumber: $("tab-search-page-number"),
+    toggleTabSearch: $("toggle-tab-search"),
     saveStatus: $("save-status"),
+    saveAnnouncement: $("save-announcement"),
+    saveDetails: $("save-details"),
+    saveDetailsState: $("save-details-state"),
+    saveDetailsSync: $("save-details-sync"),
+    saveDetailsLocation: $("save-details-location"),
+    saveDetailsError: $("save-details-error"),
     tabs: $("tabs"),
     addTab: $("add-tab"),
     editorPanel: $("editor-panel"),
@@ -55,7 +81,7 @@
     editorLoading: $("editor-loading"),
     editorError: $("editor-error"),
     reloadPage: $("reload-page"),
-    statusPosition: $("status-position"),
+    documentStats: $("document-stats"),
     statusValidation: $("status-validation"),
     snackbar: $("snackbar"),
     snackbarText: $("snackbar-text"),
@@ -68,8 +94,18 @@
     renameLabel: $("rename-label"),
     renameInput: $("rename-input"),
     helpDialog: $("help-dialog"),
+    locationDialog: $("location-dialog"),
+    locationForm: $("location-form"),
+    locationNameField: $("location-name-field"),
+    locationName: $("location-name"),
+    locationPathField: $("location-path-field"),
+    locationPath: $("location-path"),
+    locationCurrent: $("location-current"),
+    locationNote: $("location-note"),
+    locationSubmit: $("location-submit"),
     imagePreviewDialog: $("image-preview-dialog"),
     imagePreviewImage: $("image-preview-image"),
+    imagePreviewClose: $("image-preview-close"),
   };
 
   const compactQuery = window.matchMedia("(max-width: 839px)");
@@ -77,6 +113,7 @@
   const relativeFormatter = new Intl.RelativeTimeFormat("ja", {
     numeric: "auto",
   });
+  const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
   const uiFont = getComputedStyle(document.documentElement)
     .getPropertyValue("--font-ui")
     .replace(/\s+/g, " ")
@@ -97,6 +134,11 @@
   let imageZoneTimer = null;
   let lastImageContentWidth = 0;
   let lastImageZoneSignature = "";
+  let cancelImageResize = null;
+  const enteringImageIds = new Set();
+  let finishImageRemoval = null;
+  let cancelImagePreviewExit = null;
+  let imagePreviewOpener = null;
 
   let currentModelTabId = null;
   let revision = 0;
@@ -110,6 +152,13 @@
   let pendingDeleteDocId = null;
   let pendingRename = null;
   let titleEditStart = "";
+  let tabSearchMatches = [];
+  let tabSearchIndex = -1;
+  let tabSearchSnapshot = null;
+  let tabSearchPage = 0;
+  let tabSearchPanelOpen = false;
+  let tabSearchRenderedPage = null;
+  let tabSearchDecorations = null;
   // 読み込み・保存の失敗（AppError）。null なら正常
   let loadError = null;
   let lastSaveError = null;
@@ -131,6 +180,7 @@
   let vaultLoadInProgress = false;
   let vaultReloadTimer = null;
   let vaultWatchSuppressedUntil = 0;
+  let pendingLocationConfirm = null;
 
   try {
     railCollapsed =
@@ -394,13 +444,287 @@
     if (els.vaultReconnect) els.vaultReconnect.hidden = stateName !== "error";
     els.vaultStatus.title =
       stateName === "vault"
-        ? `Vault: ${vaultRoot}`
+        ? `Vault: ${vaultRoot}（押すと保存先を変更）`
         : stateName === "error"
           ? "Vault に接続できません。「再接続」を押すとやり直します。"
           : "このブラウザの中に保存しています。押すと詳しい説明が出ます";
-    if (els.saveStatus) {
-      els.saveStatus.dataset.vault = stateName === "vault" ? "on" : "off";
+    els.saveStatus.dataset.vault = stateName;
+    renderSaveStatus();
+  }
+
+  /* ---------- 保存先（iCloud Drive など） ---------- */
+
+  function selectedLocationBase() {
+    const checked = els.locationForm?.querySelector(
+      'input[name="location-base"]:checked'
+    );
+    return checked?.value || "documents";
+  }
+
+  function setLocationNote(text) {
+    if (!els.locationNote) return;
+    els.locationNote.textContent = text;
+    els.locationNote.hidden = !text;
+  }
+
+  function resetLocationConfirm() {
+    pendingLocationConfirm = null;
+    if (els.locationSubmit) {
+      els.locationSubmit.textContent = LOCATION_SUBMIT_LABEL;
     }
+  }
+
+  function showLocationError(error) {
+    const appError = NT.toAppError(error, "PROTOCOL", "editor.vault");
+    // 保存先の誤りは、ホストが返した説明をそのまま見せる
+    if (
+      appError.code === "HOST_UNAVAILABLE" ||
+      appError.code === "HOST_TIMEOUT"
+    ) {
+      showErrorSnackbar(appError);
+      return;
+    }
+    showSnackbar(
+      appError.message || "保存先を変更できませんでした。",
+      "",
+      null,
+      9000
+    );
+  }
+
+  function updateLocationFields() {
+    const base = selectedLocationBase();
+    const custom = base === "custom";
+    if (els.locationNameField) els.locationNameField.hidden = custom;
+    if (els.locationPathField) els.locationPathField.hidden = !custom;
+    if (els.locationName) els.locationName.required = !custom;
+    if (els.locationPath) els.locationPath.required = custom;
+    resetLocationConfirm();
+
+    const hints = [];
+    if (base === "icloud") {
+      hints.push("iCloud Drive の直下にフォルダを作ります。");
+    } else if (base === "documents") {
+      hints.push("ホームの「ドキュメント」にフォルダを作ります。");
+    } else if (base === "custom") {
+      hints.push("このパスをそのまま保存先にします。");
+    }
+    if (els.locationDialog?.dataset.icloudAvailable === "false") {
+      hints.push(
+        "iCloud Drive が見つかりません。システム設定で iCloud Drive をオンにすると選べます。"
+      );
+    }
+    if (els.locationDialog?.dataset.envOverride === "true") {
+      hints.push(
+        "YAML_NOTES_VAULT で保存先が固定されているため、ここでは変更できません。"
+      );
+    }
+    setLocationNote(hints.join(" "));
+  }
+
+  function requestLocationSettings() {
+    if (vaultMode || vaultClient?.isAvailable?.()) {
+      runInBackground(openLocationDialog(), "editor.vault");
+      return;
+    }
+    showSnackbar(
+      "このブラウザの中に保存しています。保存先を変えるには sympl-mcp を入れてください（README の「AI との連携」）。",
+      "",
+      null,
+      9000
+    );
+  }
+
+  async function openLocationDialog() {
+    if (!vaultClient) return;
+    if (readOnlyMode) {
+      showSnackbar("別の画面で編集中のため、保存先を変更できません。");
+      return;
+    }
+
+    const result = await vaultClient.getLocation();
+    if (!result.ok) {
+      showLocationError(result.error);
+      return;
+    }
+
+    const info = result.value || {};
+    const base =
+      info.base === "icloud" || info.base === "documents"
+        ? info.base
+        : "custom";
+    if (els.locationDialog) {
+      els.locationDialog.dataset.icloudAvailable = String(
+        Boolean(info.iCloudAvailable)
+      );
+      els.locationDialog.dataset.envOverride = String(
+        Boolean(info.envOverride)
+      );
+    }
+    for (const input of els.locationForm?.querySelectorAll(
+      'input[name="location-base"]'
+    ) || []) {
+      input.checked = input.value === base;
+      const disabled = input.value === "icloud" && !info.iCloudAvailable;
+      input.disabled = disabled;
+      const option = input.closest("label");
+      if (option) option.dataset.disabled = String(disabled);
+    }
+    if (els.locationName) {
+      els.locationName.value = info.rootName || "YAML Notes";
+    }
+    if (els.locationPath) {
+      els.locationPath.value = info.path || "";
+    }
+    if (els.locationCurrent) {
+      els.locationCurrent.textContent = info.path
+        ? `現在の保存先: ${info.path}`
+        : "";
+    }
+    if (els.locationSubmit) {
+      els.locationSubmit.disabled = Boolean(info.envOverride);
+    }
+
+    resetLocationConfirm();
+    updateLocationFields();
+    els.locationDialog?.showModal();
+  }
+
+  /* 新しい保存先を読み込む。空なら、いまのノートを取り込む。
+   * 保存先に既にノートがある場合は、ホストが CONFLICT を返して切り替えを止める。 */
+  async function adoptLocation(info) {
+    vaultRoot = info?.root || vaultRoot;
+    vaultMode = true;
+
+    const loaded = await vaultClient.load();
+    let next = normalizeState(loaded?.state);
+    let hashes = loaded?.hashes || {};
+    let docIds = loaded?.baseDocIds || [];
+
+    if (next.documents.length === 0 && state.documents.length > 0) {
+      const imported = await vaultClient.importState(state);
+      next = normalizeState(imported?.state);
+      hashes = imported?.hashes || {};
+      docIds = imported?.baseDocIds || [];
+    }
+
+    adoptVaultState(next, hashes, docIds);
+    updateVaultStatus("vault");
+  }
+
+  async function applyLocation(event) {
+    event.preventDefault();
+    if (!vaultClient || els.locationSubmit?.disabled) return;
+
+    const base = selectedLocationBase();
+    const payload =
+      base === "custom"
+        ? { base, path: els.locationPath?.value.trim() || "" }
+        : { base, rootName: els.locationName?.value.trim() || "" };
+
+    if (base === "custom" && !payload.path) {
+      setLocationNote("フォルダのパスを入力してください。");
+      els.locationPath?.focus();
+      return;
+    }
+    if (base !== "custom" && !payload.rootName) {
+      setLocationNote("フォルダ名を入力してください。");
+      els.locationName?.focus();
+      return;
+    }
+
+    const locationKey = JSON.stringify(payload);
+    const confirming = pendingLocationConfirm === locationKey;
+    // 切り替え中に旧 Vault の変更通知で読み込み直さない
+    vaultWatchSuppressedUntil = Date.now() + 3000;
+    clearTimeout(vaultReloadTimer);
+    vaultReloadTimer = null;
+    els.locationSubmit.disabled = true;
+    try {
+      captureActiveContent();
+      if (revision !== savedRevision) {
+        await saveNow();
+        if (revision !== savedRevision) {
+          setLocationNote(
+            "保存できていない変更があるため、保存先を変更できません。"
+          );
+          return;
+        }
+      }
+
+      const result = await vaultClient.setLocation(
+        confirming ? { ...payload, confirm: true } : payload
+      );
+
+      if (!result.ok) {
+        if (!confirming && result.error.cause?.error?.code === "CONFLICT") {
+          pendingLocationConfirm = locationKey;
+          els.locationSubmit.textContent = "この保存先に切り替える";
+          setLocationNote(
+            `${result.error.message} 切り替えると、いまのノートは元の保存先に残ります。`
+          );
+          return;
+        }
+        throw result.error;
+      }
+
+      await adoptLocation(result.value);
+      els.locationDialog?.close();
+      resetLocationConfirm();
+      showSnackbar(
+        base === "icloud"
+          ? "保存先を iCloud Drive に変更しました。iCloud と同期されます。"
+          : "保存先を変更しました。"
+      );
+    } catch (error) {
+      showLocationError(error);
+    } finally {
+      els.locationSubmit.disabled = false;
+    }
+  }
+
+  /* 読み込んだ状態を画面へ反映する。保存先の切り替えと外部変更の
+   * 再読み込みで同じ処理を使う。 */
+  function adoptVaultState(next, hashes, docIds) {
+    const previousDocId = state.activeDocumentId;
+    const nextTabIds = new Set(
+      next.documents.flatMap((doc) => doc.tabs.map((tab) => tab.id))
+    );
+
+    for (const doc of state.documents) {
+      for (const tab of doc.tabs) {
+        if (!nextTabIds.has(tab.id)) disposeTabModel(tab.id);
+      }
+    }
+
+    for (const doc of next.documents) {
+      for (const tab of doc.tabs) {
+        replaceModelValue(models.get(tab.id), tab.content);
+      }
+    }
+
+    state = next;
+    vaultHashes = hashes;
+    vaultDocIds = docIds;
+
+    if (state.documents.some((doc) => doc.id === previousDocId)) {
+      state.activeDocumentId = previousDocId;
+    } else if (
+      !state.documents.some((doc) => doc.id === state.activeDocumentId)
+    ) {
+      state.activeDocumentId = sortedDocuments()[0]?.id ?? null;
+    }
+
+    const activeDoc = getActiveDoc();
+    if (activeDoc) ensureActiveTab(activeDoc);
+
+    revision += 1;
+    savedRevision = revision;
+    remotePending = false;
+    renderRail();
+    renderWorkspace();
+    applyView();
+    setSaveStatus("saved");
   }
 
   // 外から来た内容をモデルに入れる。setValue はカーソルを先頭へ戻すので、
@@ -428,7 +752,6 @@
       if (editor?.getModel() === model) {
         scheduleValidation(model);
         scheduleImageZones();
-        updateCursorStatus();
       }
     } finally {
       applyingRemote = false;
@@ -543,7 +866,6 @@
       renderRail();
       renderWorkspace();
       applyView();
-      updateCursorStatus();
       if (conflicts.length > 0) {
         showSnackbar(
           "Vault と競合しました。ローカルの内容を「競合コピー」として残しました。",
@@ -572,47 +894,9 @@
         return;
       }
       const next = normalizeState(loaded?.state);
-      const previousDocId = state.activeDocumentId;
-      const nextTabIds = new Set(
-        next.documents.flatMap((doc) => doc.tabs.map((tab) => tab.id))
-      );
-
-      for (const doc of state.documents) {
-        for (const tab of doc.tabs) {
-          if (!nextTabIds.has(tab.id)) disposeTabModel(tab.id);
-        }
-      }
-
-      for (const doc of next.documents) {
-        for (const tab of doc.tabs) {
-          replaceModelValue(models.get(tab.id), tab.content);
-        }
-      }
-
-      state = next;
-      vaultHashes = loaded?.hashes || {};
-      vaultDocIds = loaded?.baseDocIds || [];
       vaultRoot = loaded?.root || vaultRoot;
-
-      if (state.documents.some((doc) => doc.id === previousDocId)) {
-        state.activeDocumentId = previousDocId;
-      } else if (
-        !state.documents.some((doc) => doc.id === state.activeDocumentId)
-      ) {
-        state.activeDocumentId = sortedDocuments()[0]?.id ?? null;
-      }
-
-      const activeDoc = getActiveDoc();
-      if (activeDoc) ensureActiveTab(activeDoc);
-
-      revision += 1;
-      savedRevision = revision;
-      remotePending = false;
-      renderRail();
-      renderWorkspace();
-      applyView();
+      adoptVaultState(next, loaded?.hashes || {}, loaded?.baseDocIds || []);
       updateVaultStatus("vault");
-      setSaveStatus("saved");
     } catch (error) {
       NT.reportError(error, { boundary: "editor.vault", level: "warn" });
       updateVaultStatus("error");
@@ -963,7 +1247,8 @@
         !monaco ||
         !editor ||
         editor.getModel() !== model ||
-        currentModelTabId !== context?.tabId
+        currentModelTabId !== context?.tabId ||
+        readOnlyMode
       ) {
         return;
       }
@@ -984,7 +1269,7 @@
       const text = `${markerLines.join("\n")}\n`;
 
       editor.pushUndoStop();
-      editor.executeEdits("paste-image", [
+      const inserted = editor.executeEdits("paste-image", [
         {
           range: new monaco.Range(lineNumber, 1, lineNumber, 1),
           text,
@@ -992,6 +1277,8 @@
         },
       ]);
       editor.pushUndoStop();
+      if (!inserted) return;
+      for (const image of prepared) enteringImageIds.add(image.id);
 
       const cursorLine = Math.min(
         lineNumber + markerLines.length,
@@ -1038,6 +1325,9 @@
   }
 
   function clearImageZones() {
+    finishImageRemoval?.();
+    cancelImageResize?.();
+    enteringImageIds.clear();
     imageZoneGeneration += 1;
     clearTimeout(imageZoneTimer);
     imageZoneTimer = null;
@@ -1064,6 +1354,7 @@
   async function refreshImageZones() {
     clearTimeout(imageZoneTimer);
     imageZoneTimer = null;
+    if (finishImageRemoval) return;
 
     const model = editor?.getModel();
     if (!model) {
@@ -1085,12 +1376,16 @@
       entries.push({ reference, record });
     }
 
-    if (generation !== imageZoneGeneration || editor?.getModel() !== model) {
+    if (
+      generation !== imageZoneGeneration ||
+      editor?.getModel() !== model ||
+      finishImageRemoval
+    ) {
       return;
     }
 
     const layout = editor.getLayoutInfo();
-    const maxWidth = Math.max(160, layout.contentWidth - 40);
+    const maxWidth = Math.max(1, layout.contentWidth - IMAGE_ZONE_PADDING);
     const signature = `${layout.contentWidth}|${references
       .map((reference) => `${reference.lineNumber}:${reference.id}:${reference.width}`)
       .join("|")}`;
@@ -1103,12 +1398,16 @@
     }
 
     try {
+      cancelImageResize?.();
+      const activeControl = document.activeElement;
+      const activeImage = activeControl?.closest(".note-image[data-image-key]");
+      let nextControl;
       editor.changeViewZones((accessor) => {
         for (const zoneId of imageZoneIds) accessor.removeZone(zoneId);
         imageZoneIds = [];
 
         for (const { reference, record } of entries) {
-          const width = Math.min(Math.max(120, reference.width), maxWidth);
+          const width = Math.min(Math.max(IMAGE_MIN_WIDTH, reference.width), maxWidth);
 
           if (!record) {
             const domNode = createMissingImageFigure(reference);
@@ -1122,18 +1421,33 @@
             continue;
           }
 
-          const domNode = createImageFigure(reference, record, width);
           const ratio = record.width > 0 ? record.height / record.width : 0.5;
-          const imageHeight = (width - 18) * ratio;
-          imageZoneIds.push(
-            accessor.addZone({
-              afterLineNumber: reference.lineNumber,
-              heightInPx: Math.max(90, Math.round(imageHeight) + 70),
-              domNode,
-            })
-          );
+          const heightForWidth = (value) => Math.ceil(value * ratio) + IMAGE_ZONE_PADDING;
+          const zone = {
+            afterLineNumber: reference.lineNumber,
+            heightInPx: heightForWidth(width),
+            suppressMouseDown: true,
+          };
+          let zoneId;
+          zone.domNode = createImageFigure(reference, record, width, (nextWidth) => {
+            zone.heightInPx = heightForWidth(nextWidth);
+            editor.changeViewZones((zones) => zones.layoutZone(zoneId));
+          });
+          zoneId = accessor.addZone(zone);
+          imageZoneIds.push(zoneId);
+          enteringImageIds.delete(reference.id);
+
+          if (activeImage?.dataset.imageKey === imageReferenceKey(reference)) {
+            nextControl = [...zone.domNode.querySelectorAll("button")].find(
+              (button) => button.className === activeControl.className
+            );
+          }
         }
       });
+      if (nextControl) {
+        nextControl.parentElement.firstElementChild.focus({ preventScroll: true });
+        nextControl.focus({ preventScroll: true });
+      }
       lastImageZoneSignature = signature;
     } catch (error) {
       NT.reportError(NT.toAppError(error, "RENDER", "editor.images"), {
@@ -1142,60 +1456,58 @@
     }
   }
 
-  function createImageFigure(reference, record, width) {
+  function imageReferenceKey(reference) {
+    return `${reference.lineNumber}:${reference.id}`;
+  }
+
+  function createImageFigure(reference, record, width, layoutImage) {
     const wrapper = document.createElement("div");
     wrapper.className = "note-image-zone";
 
     const figure = document.createElement("figure");
     figure.className = "note-image";
     figure.style.width = `${width}px`;
-    figure.dataset.imageId = reference.id;
+    figure.dataset.imageKey = imageReferenceKey(reference);
+    if (enteringImageIds.has(reference.id)) figure.dataset.imageMotion = "enter";
 
-    const meta = document.createElement("figcaption");
-    meta.className = "note-image-meta";
-
-    const label = document.createElement("span");
-    label.textContent = "貼り付け画像";
-
-    const sizeLabel = document.createElement("span");
-    sizeLabel.className = "note-image-size";
-    sizeLabel.textContent = `${width} px`;
+    const setWidth = (value) => {
+      width = value;
+      figure.style.width = `${value}px`;
+      layoutImage(value);
+    };
 
     const deleteButton = document.createElement("button");
     deleteButton.type = "button";
     deleteButton.className = "note-image-delete";
     deleteButton.setAttribute("aria-label", "画像を削除");
+    deleteButton.setAttribute("aria-keyshortcuts", "Delete Backspace");
     deleteButton.title = "画像を削除";
     deleteButton.append(icon("close"));
     deleteButton.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      removeImageReference(reference);
+      animateImageRemoval(reference, figure);
     });
 
-    const actions = document.createElement("span");
-    actions.className = "note-image-actions";
-    actions.append(sizeLabel, deleteButton);
-    meta.append(label, actions);
-
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "note-image-preview";
+    preview.setAttribute("aria-label", "貼り付け画像を拡大");
+    preview.title = "選択中にクリック、または Enter キーで拡大";
     const image = document.createElement("img");
     image.src = getImageObjectUrl(record);
-    image.alt = "貼り付け画像";
+    image.alt = "";
     image.draggable = false;
     image.decoding = "async";
-    image.tabIndex = 0;
-    image.setAttribute("role", "button");
-    image.setAttribute("aria-label", "画像を拡大表示");
-    image.title = "クリックで拡大";
-    image.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      openImagePreview(record);
+    preview.append(image);
+    let wasSelected = false;
+    preview.addEventListener("pointerdown", () => {
+      wasSelected = figure.contains(document.activeElement);
     });
-    image.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      openImagePreview(record);
+    preview.addEventListener("click", (event) => {
+      preview.focus({ preventScroll: true });
+      if (wasSelected || event.detail === 0) openImagePreview(record, figure);
+      wasSelected = false;
     });
 
     const handle = document.createElement("button");
@@ -1203,70 +1515,123 @@
     handle.className = "note-image-resize";
     handle.setAttribute("aria-label", "画像の幅を変更");
     handle.title = "ドラッグ、または ← → キーで幅を変更";
-    handle.append(icon("resize"));
+    handle.append(icon("image-resize"));
 
     handle.addEventListener("pointerdown", (event) => {
-      startImageResize(event, reference.id, figure, sizeLabel, width);
+      startImageResize(event, reference, width, setWidth);
     });
 
     handle.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
 
-      const nextWidth = Math.min(
-        Math.max(160, (editor?.getLayoutInfo().contentWidth ?? 700) - 40),
-        Math.max(120, width + (event.key === "ArrowRight" ? 24 : -24))
-      );
+      if (readOnlyMode || cancelImageResize || finishImageRemoval) return;
+      const nextWidth = clampImageWidth(width + (event.key === "ArrowRight" ? 24 : -24));
       if (nextWidth === width) return;
 
-      width = nextWidth;
-      figure.style.width = `${width}px`;
-      sizeLabel.textContent = `${width} px`;
-      updateImageWidth(reference.id, width);
+      setWidth(nextWidth);
+      updateImageWidth(reference, nextWidth);
     });
 
-    figure.addEventListener("pointerdown", (event) => {
+    figure.addEventListener("mousedown", (event) => {
       event.stopPropagation();
     });
+    figure.addEventListener("keydown", (event) => {
+      if (isImeKey(event)) return;
+      if (
+        (event.key === "Delete" || event.key === "Backspace") &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) animateImageRemoval(reference, figure);
+        return;
+      }
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (cancelImageResize) cancelImageResize();
+      else editor?.focus();
+    });
 
-    figure.append(meta, image, handle);
+    figure.append(preview, deleteButton, handle);
     wrapper.append(figure);
     return wrapper;
   }
 
-  function openImagePreview(record) {
-    if (!record?.blob) return;
-
+  function openImagePreview(record, figure) {
+    if (!record?.blob || els.imagePreviewDialog.open) return;
+    imagePreviewOpener = {
+      model: editor?.getModel(),
+      key: figure.dataset.imageKey,
+    };
     els.imagePreviewImage.src = getImageObjectUrl(record);
-    els.imagePreviewImage.alt = "貼り付け画像のプレビュー";
-
-    if (!els.imagePreviewDialog.open) {
-      els.imagePreviewDialog.showModal();
-    }
+    els.imagePreviewDialog.showModal();
   }
 
-  function removeImageReference(reference) {
-    const model = editor?.getModel();
-    if (!model || !monaco) return;
+  function closeImagePreview() {
+    const dialog = els.imagePreviewDialog;
+    if (!dialog.open || dialog.dataset.imageMotion === "exit") return;
+    dialog.dataset.imageMotion = "exit";
+    cancelImagePreviewExit = afterImageMotion(dialog, "image-preview-exit", () => dialog.close());
+  }
 
-    let lineNumber = reference.lineNumber;
-    const matches = (number) =>
-      number >= 1 &&
-      number <= model.getLineCount() &&
-      model.getLineContent(number).includes(`yaml-image://${reference.id}`);
-
-    if (!matches(lineNumber)) {
-      lineNumber = 0;
-      for (let number = 1; number <= model.getLineCount(); number++) {
-        if (matches(number)) {
-          lineNumber = number;
-          break;
-        }
-      }
+  function afterImageMotion(element, name, onFinish) {
+    const animation = element.getAnimations().find(({ animationName }) => animationName === name);
+    const duration = animation?.effect?.getComputedTiming().endTime || 0;
+    let timer;
+    let active = true;
+    const cancel = () => {
+      active = false;
+      clearTimeout(timer);
+    };
+    const finish = () => {
+      if (!active) return;
+      cancel();
+      onFinish();
+    };
+    if (duration === 0) {
+      finish();
+    } else {
+      timer = setTimeout(finish, duration + 50);
+      animation.finished.then(finish, finish);
     }
+    return cancel;
+  }
 
-    if (!lineNumber) return;
+  function animateImageRemoval(reference, figure) {
+    const model = editor?.getModel();
+    if (!model || !monaco || readOnlyMode || figure.inert || finishImageRemoval) return;
 
+    cancelImageResize?.();
+    if (!removeImageReference(model, reference)) return;
+
+    editor.focus();
+    figure.inert = true;
+    figure.dataset.imageMotion = "exit";
+    let cancelMotion;
+    const finish = () => {
+      cancelMotion?.();
+      finishImageRemoval = null;
+      lastImageZoneSignature = "";
+      scheduleImageZones(0);
+    };
+    finishImageRemoval = finish;
+    cancelMotion = afterImageMotion(figure, "note-image-exit", finish);
+    showSnackbar("画像を削除しました。");
+  }
+
+  function findImageReference(model, reference) {
+    const matches = scanImageReferences(model).filter(({ id }) => id === reference.id);
+    return matches.find(({ lineNumber }) => lineNumber === reference.lineNumber) ?? matches[0];
+  }
+
+  function removeImageReference(model, reference) {
+    if (readOnlyMode || model.isDisposed()) return false;
+    const target = findImageReference(model, reference);
+    if (!target) return false;
+
+    const { lineNumber } = target;
     const lineCount = model.getLineCount();
     const maxColumn = model.getLineMaxColumn(lineNumber);
     const range =
@@ -1281,13 +1646,11 @@
             )
           : new monaco.Range(1, 1, 1, maxColumn);
 
+    const edits = [{ range, text: "", forceMoveMarkers: true }];
     editor.pushUndoStop();
-    editor.executeEdits("remove-image", [
-      { range, text: "", forceMoveMarkers: true },
-    ]);
+    const removed = editor.executeEdits("remove-image", edits);
     editor.pushUndoStop();
-    scheduleImageZones(60);
-    showSnackbar("画像を削除しました。");
+    return removed;
   }
 
   function createMissingImageFigure(reference) {
@@ -1302,111 +1665,146 @@
     return wrapper;
   }
 
-  function startImageResize(event, imageId, figure, sizeLabel, initialWidth) {
-    if (!editor) return;
+  function clampImageWidth(width) {
+    const contentWidth = editor.getLayoutInfo().contentWidth;
+    return Math.round(
+      Math.min(Math.max(1, contentWidth - IMAGE_ZONE_PADDING), Math.max(IMAGE_MIN_WIDTH, width))
+    );
+  }
 
+  function startImageResize(event, reference, initialWidth, setWidth) {
+    const model = editor?.getModel();
+    if (
+      !model || readOnlyMode || event.button !== 0 ||
+      cancelImageResize || finishImageRemoval
+    ) {
+      return;
+    }
+
+    const handle = event.currentTarget;
+    const { pointerId, clientX: startX } = event;
+    handle.focus({ preventScroll: true });
+    handle.setPointerCapture(pointerId);
+    event.preventDefault();
     event.stopPropagation();
 
-    const startX = event.clientX;
-    const maxWidth = Math.max(
-      160,
-      (editor.getLayoutInfo().contentWidth ?? 700) - 40
-    );
     let width = initialWidth;
     let frame = 0;
 
-    const applyWidth = () => {
-      figure.style.width = `${width}px`;
-      sizeLabel.textContent = `${width} px`;
-    };
-
     const handleMove = (moveEvent) => {
-      moveEvent.preventDefault();
-      width = Math.round(
-        Math.min(
-          maxWidth,
-          Math.max(120, initialWidth + moveEvent.clientX - startX)
-        )
-      );
+      if (moveEvent.pointerId !== pointerId) return;
+      width = clampImageWidth(initialWidth + moveEvent.clientX - startX);
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        applyWidth();
+        setWidth(width);
       });
     };
 
-    const handleUp = () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleUp);
+    const finish = (commit) => {
+      handle.removeEventListener("pointermove", handleMove);
+      handle.removeEventListener("pointerup", handleUp);
+      handle.removeEventListener("pointercancel", handleCancel);
+      handle.removeEventListener("lostpointercapture", handleCancel);
       cancelAnimationFrame(frame);
+      cancelImageResize = null;
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
       document.body.classList.remove("image-resizing");
 
-      if (width !== initialWidth) {
-        updateImageWidth(imageId, width);
-      }
+      if (editor?.getModel() !== model) return;
+      const finalWidth = commit ? width : initialWidth;
+      setWidth(finalWidth);
+      if (finalWidth !== initialWidth) updateImageWidth(reference, finalWidth);
     };
+    const handleUp = (upEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      width = clampImageWidth(initialWidth + upEvent.clientX - startX);
+      finish(!readOnlyMode);
+    };
+    const handleCancel = (cancelEvent) => {
+      if (cancelEvent.pointerId === pointerId) finish(false);
+    };
+    cancelImageResize = () => finish(false);
 
     document.body.classList.add("image-resizing");
-    window.addEventListener("pointermove", handleMove, { passive: false });
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleUp);
+    handle.addEventListener("pointermove", handleMove);
+    handle.addEventListener("pointerup", handleUp);
+    handle.addEventListener("pointercancel", handleCancel);
+    handle.addEventListener("lostpointercapture", handleCancel);
   }
 
-  function updateImageWidth(imageId, width) {
+  function updateImageWidth(reference, width) {
     const model = editor?.getModel();
-    if (!model || !monaco) return;
+    if (!model || !monaco || readOnlyMode) return;
 
-    const safeWidth = Math.max(120, Math.round(width));
+    const { id: imageId } = reference;
+    const target = findImageReference(model, reference);
+    if (!target) return;
+
+    const { lineNumber } = target;
+    const safeWidth = Math.max(IMAGE_MIN_WIDTH, Math.round(width));
     const pattern = new RegExp(
       `yaml-image:\\/\\/${escapeRegExp(imageId)}(?:\\?w=\\d+)?`
     );
 
-    for (let lineNumber = 1; lineNumber <= model.getLineCount(); lineNumber++) {
-      const line = model.getLineContent(lineNumber);
-      const match = line.match(pattern);
-      if (!match) continue;
+    const match = model.getLineContent(lineNumber).match(pattern);
+    if (!match) return;
 
-      const start = match.index;
-      editor.pushUndoStop();
-      editor.executeEdits("resize-image", [
-        {
-          range: new monaco.Range(
-            lineNumber,
-            start + 1,
-            lineNumber,
-            start + match[0].length + 1
-          ),
-          text: `yaml-image://${imageId}?w=${safeWidth}`,
-          forceMoveMarkers: true,
-        },
-      ]);
-      editor.pushUndoStop();
-      scheduleImageZones(60);
-      return;
-    }
+    const start = match.index;
+    editor.pushUndoStop();
+    editor.executeEdits("resize-image", [
+      {
+        range: new monaco.Range(
+          lineNumber,
+          start + 1,
+          lineNumber,
+          start + match[0].length + 1
+        ),
+        text: `yaml-image://${imageId}?w=${safeWidth}`,
+        forceMoveMarkers: true,
+      },
+    ]);
+    editor.pushUndoStop();
+    scheduleImageZones(60);
   }
 
   /* ---------- Save ---------- */
 
   function setSaveStatus(statusName) {
+    els.saveStatus.dataset.state = statusName;
+    // 保存できない間は、内容を手元に控える手段を常に見せておく
+    els.saveExport.hidden = !(statusName === "error" && loadError === null);
+    renderSaveStatus();
+  }
+
+  function renderSaveStatus() {
     const labels = {
       saved: "保存済み",
       pending: "未保存",
       saving: "保存中…",
       error: "保存できません",
     };
-    els.saveStatus.dataset.state = statusName;
-    const text = els.saveStatus.querySelector(".save-text");
-    if (text) text.textContent = labels[statusName] ?? "";
-    // 保存できない間は、内容を手元に控える手段を常に見せておく
-    els.saveExport.hidden = !(statusName === "error" && loadError === null);
-    if (statusName === "error") {
-      els.saveStatus.title =
-        "保存に失敗しました。操作を続けると再試行します。";
-    } else {
-      els.saveStatus.removeAttribute("title");
+    const stateName = els.saveStatus.dataset.state;
+    const connection = els.saveStatus.dataset.vault;
+    const indicatorState = connection === "error" ? "error" : stateName;
+    els.saveStatus.dataset.save = indicatorState;
+    els.vaultStatus.dataset.save = indicatorState;
+    const saveLabel = labels[stateName];
+    const syncLabel = connection === "error"
+      ? "Vault に接続できません"
+      : connection === "vault" ? "Vault に接続済み" : "ローカル保存";
+    const label = `${saveLabel}。${syncLabel}`;
+    els.saveStatus.setAttribute("aria-label", `同期状況を表示。${label}`);
+    els.saveStatus.title = label;
+    if (els.saveAnnouncement.textContent !== label) {
+      els.saveAnnouncement.textContent = label;
     }
+    if (!els.saveDetails.open) return;
+    els.saveDetailsState.textContent = saveLabel;
+    els.saveDetailsSync.textContent = syncLabel;
+    els.saveDetailsLocation.textContent = vaultMode && vaultRoot ? vaultRoot : "このブラウザ";
+    els.saveDetailsError.textContent = lastSaveError?.message || "";
+    els.saveDetailsError.hidden = !els.saveDetailsError.textContent;
   }
 
   function captureActiveContent() {
@@ -1610,7 +2008,7 @@
         loadError !== null
           ? "保存データを読み込めなかったため、一覧を表示できません。"
           : state.documents.length === 0
-            ? "まだドキュメントがありません。右上の「新規」から作成できます。"
+            ? "まだドキュメントがありません。検索欄の右の「＋」から作成できます。"
             : NT.ui.searchEmptyMessage(els.docSearch.value);
     } else {
       els.railEmpty.hidden = true;
@@ -1642,10 +2040,256 @@
 
   /* ---------- Tabs ---------- */
 
+  function setTabSearchOpen(open, { restoreFocus = true } = {}) {
+    els.toggleTabSearch.setAttribute("aria-expanded", String(open));
+    els.toggleTabSearch.setAttribute(
+      "aria-label", open ? "タブ検索を閉じる" : "タブを横断して検索"
+    );
+    els.toggleTabSearch.title = els.toggleTabSearch.getAttribute("aria-label");
+    els.tabSearch.inert = !open;
+    els.docTitle.inert = open;
+    tabSearchMatches = [];
+    tabSearchIndex = -1;
+    tabSearchSnapshot = null;
+    tabSearchPage = 0;
+    tabSearchPanelOpen = open;
+    tabSearchRenderedPage = null;
+    if (open) {
+      refreshTabSearch();
+      els.tabSearchInput.focus();
+      els.tabSearchInput.select();
+    } else if (restoreFocus) {
+      els.toggleTabSearch.focus();
+    }
+    if (!open) tabSearchDecorations?.clear();
+  }
+
+  function refreshTabSearch({ reset = false } = {}) {
+    if (els.tabSearch.inert) return;
+    const activeTabId = getActiveTab()?.id;
+    const previous = tabSearchMatches[tabSearchIndex];
+    if (reset || previous?.tabId !== activeTabId) tabSearchIndex = -1;
+
+    const query = els.tabSearchInput.value;
+    const tabs = getActiveDoc()?.tabs ?? [];
+    if (
+      tabSearchSnapshot && tabSearchSnapshot.query === query &&
+      tabSearchSnapshot.tabs.length === tabs.length &&
+      tabs.every((tab, i) =>
+        tab.id === tabSearchSnapshot.tabs[i].id &&
+        tab.title === tabSearchSnapshot.tabs[i].title &&
+        tab.content === tabSearchSnapshot.tabs[i].content
+      )
+    ) {
+      renderTabSearchCount();
+      return;
+    }
+    tabSearchSnapshot = {
+      query,
+      tabs: tabs.map(({ id, title, content }) => ({ id, title, content })),
+    };
+    if (reset) tabSearchPage = 0;
+
+    const matches = [];
+    if (query) {
+      const pattern = new RegExp(escapeRegExp(query), "giu");
+      for (const tab of tabSearchSnapshot.tabs) {
+        const lines = tab.content.split(/\r\n|\r|\n/);
+        tab.lines = lines;
+        for (let i = 0; i < lines.length; i++) {
+          for (const match of lines[i].matchAll(pattern)) {
+            matches.push({
+              tabId: tab.id,
+              tab,
+              line: i + 1,
+              column: match.index + 1,
+              length: match[0].length,
+            });
+          }
+        }
+      }
+    }
+    tabSearchMatches = matches;
+    if (tabSearchIndex >= 0) tabSearchIndex = matches.findIndex(
+      ({ tabId, line, column }) =>
+        tabId === previous.tabId && line === previous.line && column === previous.column
+    );
+    renderTabSearchCount();
+  }
+
+  function renderTabSearchCount() {
+    const total = tabSearchMatches.length;
+    const label = tabSearchIndex >= 0
+      ? `${tabSearchIndex + 1}/${total}`
+      : els.tabSearchInput.value ? `${total}件` : "";
+    if (els.tabSearchCount.textContent !== label) els.tabSearchCount.textContent = label;
+    els.tabSearchPrev.disabled = !total || !editor;
+    els.tabSearchNext.disabled = !total || !editor;
+    renderTabSearchPanel();
+    renderTabSearchHighlights();
+  }
+
+  function renderTabSearchPanel() {
+    const hasQuery = Boolean(els.tabSearchInput.value);
+    els.toggleTabSearchResults.hidden = !hasQuery;
+    els.tabSearchPanel.hidden = !hasQuery || !tabSearchPanelOpen;
+    els.toggleTabSearchResults.setAttribute("aria-expanded", String(!els.tabSearchPanel.hidden));
+    els.toggleTabSearchResults.setAttribute(
+      "aria-label", els.tabSearchPanel.hidden ? "検索結果を表示" : "検索結果を閉じる"
+    );
+    if (els.tabSearchPanel.hidden) return;
+
+    const pageCount = Math.ceil(tabSearchMatches.length / TAB_SEARCH_PAGE_SIZE);
+    tabSearchPage = Math.min(tabSearchPage, Math.max(0, pageCount - 1));
+    els.tabSearchEmpty.hidden = pageCount > 0;
+    els.tabSearchPages.hidden = pageCount < 2;
+    els.tabSearchPageNumber.textContent = `${tabSearchPage + 1}/${pageCount}`;
+    els.tabSearchPagePrev.setAttribute("aria-disabled", String(tabSearchPage === 0));
+    els.tabSearchPageNext.setAttribute("aria-disabled", String(tabSearchPage >= pageCount - 1));
+
+    if (
+      tabSearchRenderedPage?.snapshot !== tabSearchSnapshot ||
+      tabSearchRenderedPage?.page !== tabSearchPage
+    ) {
+      const fragment = document.createDocumentFragment();
+      const start = tabSearchPage * TAB_SEARCH_PAGE_SIZE;
+      const end = Math.min(start + TAB_SEARCH_PAGE_SIZE, tabSearchMatches.length);
+      for (let index = start; index < end; index++) {
+        fragment.append(buildTabSearchResult(tabSearchMatches[index], index));
+      }
+      els.tabSearchResults.replaceChildren(fragment);
+      els.tabSearchResults.scrollTop = 0;
+      tabSearchRenderedPage = { snapshot: tabSearchSnapshot, page: tabSearchPage };
+    }
+
+    for (const button of els.tabSearchResults.querySelectorAll("button")) {
+      button.disabled = !editor;
+      if (Number(button.dataset.resultIndex) === tabSearchIndex) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+  }
+
+  function buildTabSearchResult(match, index) {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tab-search-result";
+    button.dataset.resultIndex = String(index);
+
+    const title = document.createElement("span");
+    title.className = "tab-search-result-title";
+    title.textContent = match.tab.title;
+
+    const preview = document.createElement("span");
+    preview.className = "tab-search-preview";
+    const { lines } = match.tab;
+    for (let i = Math.max(0, match.line - 2); i < Math.min(lines.length, match.line + 1); i++) {
+      const line = document.createElement("span");
+      line.className = "tab-search-preview-line";
+      const number = document.createElement("span");
+      number.className = "tab-search-line-number";
+      number.textContent = String(i + 1);
+      const content = document.createElement("span");
+      content.className = "tab-search-line-content";
+      const text = lines[i];
+      if (i === match.line - 1) {
+        line.dataset.match = "true";
+        const start = match.column - 1;
+        const excerptStart = Math.max(0, start - 16);
+        const matchEnd = start + match.length;
+        const excerptEnd = Math.min(text.length, start + 88);
+        const highlight = document.createElement("mark");
+        highlight.className = "tab-search-mark";
+        highlight.textContent = text.slice(start, Math.min(matchEnd, excerptEnd));
+        content.append(
+          excerptStart ? "…" : "",
+          text.slice(excerptStart, start),
+          highlight,
+          text.slice(Math.min(matchEnd, excerptEnd), excerptEnd),
+          excerptEnd < text.length ? "…" : ""
+        );
+      } else {
+        content.textContent = text.length > 104 ? `${text.slice(0, 104)}…` : text;
+      }
+      line.append(number, content);
+      preview.append(line);
+    }
+    button.append(title, preview);
+    row.append(button);
+    return row;
+  }
+
+  function tabSearchRange({ line, column, length }) {
+    return new monaco.Range(line, column, line, column + length);
+  }
+
+  function renderTabSearchHighlights() {
+    if (!tabSearchDecorations) return;
+    const tabId = getActiveTab()?.id;
+    const model = editor.getModel();
+    if (els.tabSearch.inert || !model || models.get(tabId) !== model) {
+      tabSearchDecorations.clear();
+      return;
+    }
+    const selected = tabSearchMatches[tabSearchIndex];
+    const decorations = [];
+    for (const match of tabSearchMatches) {
+      if (match.tabId !== tabId || match === selected) continue;
+      decorations.push({
+        range: tabSearchRange(match),
+        options: { inlineClassName: "tab-search-match" },
+      });
+      if (decorations.length >= TAB_SEARCH_DECORATION_LIMIT) break;
+    }
+    if (selected?.tabId === tabId) {
+      decorations.push({
+        range: tabSearchRange(selected),
+        options: { inlineClassName: "tab-search-match-current" },
+      });
+    }
+    tabSearchDecorations.set(decorations);
+  }
+
+  function moveTabSearch(direction) {
+    if (!editor) return;
+    refreshTabSearch();
+    const total = tabSearchMatches.length;
+    if (!total) return;
+    const index = tabSearchIndex < 0
+      ? (direction > 0 ? 0 : total - 1)
+      : (tabSearchIndex + direction + total) % total;
+    selectTabSearchMatch(index);
+  }
+
+  function selectTabSearchMatch(index) {
+    const match = tabSearchMatches[index];
+    if (!editor || !match) return;
+    const { tabId } = match;
+    if (getActiveTab()?.id !== tabId) setActiveTab(tabId, { focus: false });
+    const range = tabSearchRange(match);
+    editor.setSelection(range);
+    tabSearchIndex = index;
+    tabSearchPage = Math.floor(index / TAB_SEARCH_PAGE_SIZE);
+    if (els.tabSearchPanel.contains(document.activeElement)) els.tabSearchInput.focus();
+    tabSearchPanelOpen = false;
+    renderTabSearchCount();
+    editor.revealRangeInCenter(range);
+  }
+
+  function setTabSearchPanelOpen(open) {
+    tabSearchPanelOpen = open;
+    renderTabSearchPanel();
+    if (open) {
+      els.tabSearchResults.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
   function renderTabs() {
-    return NT.ui.boundary("editor.tabs", els.tabs, renderTabsContent, {
+    const rendered = NT.ui.boundary("editor.tabs", els.tabs, renderTabsContent, {
       onRetry: renderTabs,
     });
+    refreshTabSearch();
+    return rendered;
   }
 
   function renderTabsContent() {
@@ -1780,7 +2424,8 @@
       editor.setModel(null);
       currentModelTabId = null;
       clearImageZones();
-      updateCursorStatus();
+      els.documentStats.textContent = "";
+      setValidationStatus("idle", "");
       return;
     }
 
@@ -1814,7 +2459,6 @@
     }
 
     if (focus) editor.focus();
-    updateCursorStatus();
   }
 
   function saveCurrentViewState() {
@@ -1856,8 +2500,8 @@
     if (editor?.getModel() === model) {
       scheduleValidation(model);
       scheduleImageZones();
-      updateCursorStatus();
     }
+    if (doc.id === state.activeDocumentId) refreshTabSearch();
 
     scheduleSave();
   }
@@ -2374,6 +3018,7 @@
     const blocked = loadError !== null;
     els.loadError.hidden = !blocked;
     if (blocked) {
+      setTabSearchOpen(false, { restoreFocus: false });
       els.docLayout.hidden = true;
       els.noDoc.hidden = true;
       return;
@@ -2394,6 +3039,7 @@
       : "最初のドキュメントを作成";
 
     if (!doc) {
+      setTabSearchOpen(false, { restoreFocus: false });
       if (editor?.getModel()) {
         saveCurrentViewState();
         editor.setModel(null);
@@ -2984,13 +3630,15 @@
   }
 
   function createEditor() {
+    const lineHeight = 25;
     editor = monaco.editor.create(els.editorHost, {
       model: null,
       readOnly: readOnlyMode,
       theme: preferredTheme(),
       fontFamily: uiFont,
       fontSize: 15,
-      lineHeight: 25,
+      lineHeight,
+      padding: { top: lineHeight, bottom: 0 },
       fontLigatures: false,
       minimap: { enabled: false },
       wordWrap: "on",
@@ -3001,7 +3649,6 @@
       cursorBlinking: "smooth",
       cursorSmoothCaretAnimation: "on",
       renderLineHighlight: "all",
-      padding: { top: 22, bottom: 48 },
       lineNumbers: "on",
       lineNumbersMinChars: 3,
       glyphMargin: false,
@@ -3022,8 +3669,10 @@
       hideCursorInOverviewRuler: true,
       overviewRulerBorder: false,
       scrollbar: {
-        verticalScrollbarSize: 9,
-        horizontalScrollbarSize: 9,
+        vertical: "hidden",
+        horizontal: "hidden",
+        verticalScrollbarSize: 0,
+        horizontalScrollbarSize: 0,
         useShadows: false,
       },
       stickyScroll: { enabled: false },
@@ -3040,24 +3689,43 @@
     installYamlListKeys();
     // 「キー: 値」の折り返しを値の位置に揃え、折り返した行での IME の表示を直す
     NT.monacoWrap?.install(editor, monaco);
-
-    editor.onDidChangeCursorSelection(() => {
-      updateCursorStatus();
-    });
+    tabSearchDecorations = editor.createDecorationsCollection();
+    editor.onDidChangeModel(renderTabSearchHighlights);
 
     editor.onDidFocusEditorText(() => {
       // 初回フォーカス時にも言語設定を確実に反映する
       applyYamlLanguageConfiguration();
     });
+    editor.onDidChangeCursorSelection(({ selection }) => {
+      const match = tabSearchMatches[tabSearchIndex];
+      if (!match) return;
+      if (
+        match.tabId === getActiveTab()?.id &&
+        selection.startLineNumber === match.line &&
+        selection.endLineNumber === match.line &&
+        selection.startColumn === match.column &&
+        selection.endColumn === match.column + match.length
+      ) {
+        return;
+      }
+      tabSearchIndex = -1;
+      renderTabSearchCount();
+    });
 
-    editor.onDidLayoutChange(() => {
-      const width = editor.getLayoutInfo().contentWidth;
-      if (Math.abs(width - lastImageContentWidth) > 8) {
-        lastImageContentWidth = width;
+    let bottomPadding = 0;
+    const updateLayout = ({ contentWidth, height }) => {
+      const padding = Math.max(0, Math.floor((height - lineHeight) / 2));
+      if (padding !== bottomPadding) {
+        bottomPadding = padding;
+        editor.updateOptions({ padding: { top: lineHeight, bottom: padding } });
+      }
+      if (Math.abs(contentWidth - lastImageContentWidth) > 8) {
+        lastImageContentWidth = contentWidth;
         scheduleImageZones(160);
       }
-    });
-    lastImageContentWidth = editor.getLayoutInfo().contentWidth;
+    };
+    editor.onDidLayoutChange(updateLayout);
+    updateLayout(editor.getLayoutInfo());
   }
 
   // ⌘S は handleGlobalKeydown、行の移動・複製（⌥↑↓ / ⌥⇧↑↓）は Monaco の標準の
@@ -3119,22 +3787,14 @@
     monaco.editor.setTheme(preferredTheme());
   }
 
-  function updateCursorStatus() {
-    if (!editor) return;
-    const model = editor.getModel();
-    if (!model) {
-      els.statusPosition.textContent = "";
-      return;
+  function updateDocumentStats(model, text) {
+    let words = 0;
+    for (const line of text.split(/\r?\n/)) {
+      for (const { isWordLike } of wordSegmenter.segment(line)) {
+        if (isWordLike) words++;
+      }
     }
-
-    const position = editor.getPosition();
-    if (!position) return;
-
-    const selections = editor.getSelections() ?? [];
-    const hasSelection = selections.some((selection) => !selection.isEmpty());
-    els.statusPosition.textContent = hasSelection
-      ? `行 ${position.lineNumber}、列 ${position.column}（選択中）`
-      : `行 ${position.lineNumber}、列 ${position.column}`;
+    els.documentStats.textContent = `${model.getLineCount()} lines・${words} words`;
   }
 
   function scheduleValidation(model) {
@@ -3155,16 +3815,19 @@
   }
 
   function validateNow(model) {
+    if (!model || model.isDisposed()) return;
+    const text = model.getValue();
+    updateDocumentStats(model, text);
     const yaml = globalThis.jsyaml;
-    if (!yaml || !monaco || !model || model.isDisposed()) {
-      setValidationStatus("idle", "YAML");
+    if (!yaml || !monaco) {
+      setValidationStatus("idle", "");
       return;
     }
 
     try {
-      yaml.loadAll(model.getValue(), { schema: yaml.DEFAULT_SCHEMA });
+      yaml.loadAll(text, { schema: yaml.DEFAULT_SCHEMA });
       monaco.editor.setModelMarkers(model, VALIDATION_OWNER, []);
-      setValidationStatus("ok", "構文 OK");
+      setValidationStatus("ok", "OK");
     } catch (error) {
       const mark = error?.mark;
       const lineCount = model.getLineCount();
@@ -3197,7 +3860,7 @@
       ]);
 
       if (model === editor?.getModel()) {
-        setValidationStatus("error", "YAML エラー", message);
+        setValidationStatus("error", "NG", message);
       }
     }
   }
@@ -3213,6 +3876,62 @@
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
     els.reloadPage.addEventListener("click", () => location.reload());
+    els.saveStatus.addEventListener("click", () => {
+      els.saveDetails.showModal();
+      renderSaveStatus();
+    });
+
+    els.toggleTabSearch.addEventListener("click", () => setTabSearchOpen(els.tabSearch.inert));
+    els.tabSearchInput.addEventListener("input", (event) => {
+      if (event.isComposing) return;
+      tabSearchPanelOpen = true;
+      refreshTabSearch({ reset: true });
+    });
+    els.tabSearchInput.addEventListener("compositionend", () => {
+      tabSearchPanelOpen = true;
+      refreshTabSearch({ reset: true });
+    });
+    els.tabSearchInput.addEventListener("click", () => {
+      if (!tabSearchPanelOpen) setTabSearchPanelOpen(true);
+    });
+    els.toggleTabSearchResults.addEventListener("click", () => {
+      setTabSearchPanelOpen(!tabSearchPanelOpen);
+    });
+    document.addEventListener("click", (event) => {
+      if (els.tabSearch.inert || els.tabSearchPanel.hidden) return;
+      if (event.composedPath().includes(els.tabSearch)) return;
+      const focusWasInPanel = els.tabSearchPanel.contains(document.activeElement);
+      setTabSearchPanelOpen(false);
+      if (focusWasInPanel) els.tabSearchInput.focus();
+    }, true);
+    els.tabSearch.addEventListener("submit", (event) => {
+      event.preventDefault();
+      moveTabSearch(1);
+    });
+    els.tabSearchPrev.addEventListener("click", () => moveTabSearch(-1));
+    els.tabSearchResults.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const result = target.closest("button[data-result-index]");
+      if (result) selectTabSearchMatch(Number(result.dataset.resultIndex));
+    });
+    for (const [button, direction] of [[els.tabSearchPagePrev, -1], [els.tabSearchPageNext, 1]]) {
+      button.addEventListener("click", () => {
+        if (button.getAttribute("aria-disabled") === "true") return;
+        tabSearchPage += direction;
+        renderTabSearchPanel();
+      });
+    }
+    els.tabSearch.addEventListener("keydown", (event) => {
+      if (isImeKey(event)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setTabSearchOpen(false);
+      } else if (event.key === "Enter" && event.target === els.tabSearchInput) {
+        event.preventDefault();
+        moveTabSearch(event.shiftKey ? -1 : 1);
+      }
+    });
 
     els.docSearch.addEventListener("input", renderRail);
     els.docSearch.addEventListener("keydown", (event) => {
@@ -3326,12 +4045,28 @@
 
     els.imagePreviewDialog.addEventListener("click", (event) => {
       if (event.target === els.imagePreviewDialog) {
-        els.imagePreviewDialog.close();
+        closeImagePreview();
       }
+    });
+    els.imagePreviewClose.addEventListener("click", closeImagePreview);
+    els.imagePreviewDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeImagePreview();
     });
 
     els.imagePreviewDialog.addEventListener("close", () => {
+      cancelImagePreviewExit?.();
+      cancelImagePreviewExit = null;
+      delete els.imagePreviewDialog.dataset.imageMotion;
       els.imagePreviewImage.removeAttribute("src");
+      const opener = imagePreviewOpener;
+      imagePreviewOpener = null;
+      if (!opener || readOnlyMode || !editor || editor.getModel() !== opener.model) return;
+      const preview = els.editorHost.querySelector(
+        `[data-image-key="${CSS.escape(opener.key)}"] .note-image-preview`
+      );
+      if (preview) preview.focus({ preventScroll: true });
+      else editor.focus();
     });
 
     els.loadErrorReload.addEventListener("click", () => location.reload());
@@ -3341,7 +4076,7 @@
     });
 
     // 保存できていない変更があるまま閉じようとしたら、ブラウザの確認を出す。
-    // 閉じずに戻れば、上部の「書き出す」で控えを取れる
+    // 閉じずに戻れば、画面下部の書き出しボタンで控えを取れる
     window.addEventListener("beforeunload", (event) => {
       captureActiveContent();
       if (revision !== savedRevision && !saveInFlight) {
@@ -3353,18 +4088,15 @@
       }
     });
 
-    els.vaultStatus?.addEventListener("click", () => {
-      if (vaultMode) {
-        showSnackbar(`保存先: ${vaultRoot}`, "", null, 4000);
-      } else {
-        showSnackbar(
-          "このブラウザの中だけに保存しています。AI と共有するには README の「AI との連携」を参照してください。",
-          "",
-          null,
-          6000
-        );
-      }
+    els.vaultStatus?.addEventListener("click", requestLocationSettings);
+    els.openLocation?.addEventListener("click", requestLocationSettings);
+
+    els.locationForm?.addEventListener("change", updateLocationFields);
+    els.locationForm?.addEventListener("input", updateLocationFields);
+    els.locationForm?.addEventListener("submit", (event) => {
+      runInBackground(applyLocation(event), "editor.vault");
     });
+    els.locationDialog?.addEventListener("close", resetLocationConfirm);
 
     document.addEventListener("keydown", handleGlobalKeydown);
     document.addEventListener("keydown", handleRedoShortcut, true);
@@ -3590,6 +4322,8 @@
   function enterReadOnly() {
     if (readOnlyMode) return;
     readOnlyMode = true;
+    finishImageRemoval?.();
+    cancelImageResize?.();
     saveBlocked = true;
     clearTimeout(saveTimer);
     saveTimer = null;

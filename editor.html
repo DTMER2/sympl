@@ -71,8 +71,8 @@
       <symbol id="i-forward" viewBox="0 0 24 24">
         <path d="M4 12h15.5M13 5l7 7-7 7"/>
       </symbol>
-      <symbol id="i-resize" viewBox="0 0 24 24">
-        <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>
+      <symbol id="i-image-resize" viewBox="0 0 24 24">
+        <path d="M7 21A17.25 17.25 0 0 0 21 7" stroke-linecap="round"/>
       </symbol>
       <symbol id="i-refresh" viewBox="0 0 24 24">
         <path d="M20 12a8 8 0 1 1-2.34-5.66"/>
@@ -84,6 +84,9 @@
       </symbol>
       <symbol id="i-download" viewBox="0 0 24 24">
         <path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>
       </symbol>
     </defs>
   </svg>
@@ -112,9 +115,8 @@
             spellcheck="false"
           >
         </div>
-        <button type="button" class="tonal-btn new-doc-btn" id="new-doc" aria-label="新規ドキュメント">
+        <button type="button" class="tonal-btn new-doc-btn" id="new-doc" aria-label="新規ドキュメント" title="新規ドキュメント">
           <svg class="icon" aria-hidden="true"><use href="#i-add"/></svg>
-          <span>新規</span>
         </button>
       </div>
 
@@ -122,7 +124,7 @@
         <ul class="doc-list" id="doc-list"></ul>
         <p class="rail-empty" id="rail-empty" hidden>
           まだドキュメントがありません。<br>
-          検索欄の右の「新規」から作成できます。
+          検索欄の右の「＋」から作成できます。
         </p>
       </nav>
 
@@ -131,15 +133,21 @@
           <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
           <span>ショートカット</span>
         </button>
-        <button type="button" class="vault-status" id="vault-status" data-state="local" title="ノートの保存先">
-          <span class="vault-dot" aria-hidden="true"></span>
-          <span id="vault-status-text">ローカル保存</span>
+        <button type="button" class="rail-action" id="open-location">
+          <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
+          <span>保存先</span>
         </button>
         <button type="button" class="text-btn vault-reconnect" id="vault-reconnect" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
           <span>再接続</span>
         </button>
-        <p class="version" id="app-version"></p>
+        <div class="rail-status-row">
+          <button type="button" class="vault-status" id="vault-status" data-state="local" data-save="saved" title="ノートの保存先">
+            <span class="save-indicator" aria-hidden="true"></span>
+            <span id="vault-status-text">ローカル保存</span>
+          </button>
+          <p class="version" id="app-version"></p>
+        </div>
       </footer>
     </aside>
 
@@ -159,26 +167,45 @@
           >
             <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
           </button>
-          <input
-            type="text"
-            class="doc-title"
-            id="doc-title"
-            aria-label="ドキュメント名"
-            title="クリックしてドキュメント名を変更"
-            maxlength="120"
-            autocomplete="off"
-            spellcheck="false"
-          >
-          <span class="save-status" id="save-status" role="status" aria-live="polite" data-state="saved">
-            <span class="save-indicator" aria-hidden="true"></span>
-            <span class="save-text">保存済み</span>
-          </span>
+          <div class="app-bar-field">
+            <input
+              type="text"
+              class="doc-title"
+              id="doc-title"
+              aria-label="ドキュメント名"
+              title="クリックしてドキュメント名を変更"
+              maxlength="120"
+              autocomplete="off"
+              spellcheck="false"
+            >
+            <form class="tab-search" id="tab-search" role="search" aria-label="タブを横断して検索" inert>
+              <input type="text" class="tab-search-input" id="tab-search-input" aria-label="タブの本文を検索" placeholder="タブを検索" autocomplete="off" spellcheck="false">
+              <button type="button" class="tab-search-count" id="toggle-tab-search-results" aria-label="検索結果を表示" aria-controls="tab-search-panel" aria-expanded="false" hidden>
+                <span id="tab-search-count" role="status"></span>
+              </button>
+              <button type="button" class="icon-btn tab-search-prev" id="tab-search-prev" aria-label="前の一致" title="前の一致 (Shift+Enter)" disabled>
+                <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </button>
+              <button type="submit" class="icon-btn" id="tab-search-next" aria-label="次の一致" title="次の一致 (Enter)" disabled>
+                <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </button>
+              <div class="tab-search-panel" id="tab-search-panel" hidden>
+                <p class="tab-search-empty" id="tab-search-empty" hidden>一致する箇所がありません</p>
+                <ul class="tab-search-results" id="tab-search-results" aria-label="検索結果"></ul>
+                <div class="tab-search-pages" id="tab-search-pages" hidden>
+                  <button type="button" class="text-btn" id="tab-search-page-prev">前の結果</button>
+                  <span id="tab-search-page-number"></span>
+                  <button type="button" class="text-btn" id="tab-search-page-next">次の結果</button>
+                </div>
+              </div>
+            </form>
+          </div>
+          <button type="button" class="icon-btn" id="toggle-tab-search" aria-label="タブを横断して検索" aria-controls="tab-search" aria-expanded="false" title="タブを横断して検索">
+            <svg class="icon tab-search-open-icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <svg class="icon tab-search-close-icon" aria-hidden="true"><use href="#i-close"/></svg>
+          </button>
           <button type="button" class="icon-btn open-in-tab" id="open-in-tab" aria-label="タブで開く" title="タブで開く" hidden>
             <svg class="icon" aria-hidden="true"><use href="#i-open-tab"/></svg>
-          </button>
-          <button type="button" class="tonal-btn save-export" id="save-export" hidden>
-            <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
-            <span>書き出す</span>
           </button>
         </header>
 
@@ -216,11 +243,16 @@
           </div>
 
           <div class="status-bar">
-            <span id="status-position">行 1、列 1</span>
-            <span class="status-sep" aria-hidden="true"></span>
-            <span id="status-language">YAML</span>
+            <span id="document-stats"></span>
             <span class="status-spacer"></span>
-            <span id="status-validation" class="status-validation" aria-live="polite">準備中</span>
+            <button type="button" class="text-btn save-export" id="save-export" aria-label="ノートを書き出す" title="ノートを書き出す" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+            </button>
+            <span class="status-validation" aria-live="polite">YAML <span id="status-validation"></span></span>
+            <button type="button" class="icon-btn save-status" id="save-status" data-state="saved" data-save="saved" aria-haspopup="dialog" aria-label="同期状況を表示。保存済み" title="同期状況を表示">
+              <span class="save-indicator" aria-hidden="true"></span>
+            </button>
+            <span class="sr-only" id="save-announcement" role="status"></span>
           </div>
         </div>
       </div>
@@ -299,16 +331,25 @@
     </form>
   </dialog>
 
-  <dialog class="dialog image-preview-dialog" id="image-preview-dialog" aria-labelledby="image-preview-title">
-    <div class="image-preview-head">
-      <h2 class="dialog-title" id="image-preview-title">画像プレビュー</h2>
-      <button type="button" class="icon-btn" data-close aria-label="プレビューを閉じる">
-        <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
-      </button>
+  <dialog class="dialog" id="save-details" aria-labelledby="save-details-title">
+    <div class="dialog-body">
+      <h2 class="dialog-title" id="save-details-title">保存と同期</h2>
+      <dl class="save-details-list">
+        <dt>保存</dt><dd id="save-details-state"></dd>
+        <dt>同期</dt><dd id="save-details-sync"></dd>
+        <dt>保存先</dt><dd id="save-details-location"></dd>
+      </dl>
+      <p class="dialog-note" id="save-details-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="filled-btn" data-close autofocus>閉じる</button>
+      </div>
     </div>
-    <div class="image-preview-body">
-      <img id="image-preview-image" alt="貼り付け画像のプレビュー">
-    </div>
+  </dialog>
+
+  <dialog class="image-preview-dialog" id="image-preview-dialog" aria-label="画像プレビュー">
+    <button type="button" id="image-preview-close" aria-label="画像プレビューを閉じる" autofocus>
+      <img id="image-preview-image" alt="">
+    </button>
   </dialog>
 
   <dialog class="dialog help-dialog" id="help-dialog" aria-labelledby="help-title">
@@ -340,6 +381,44 @@
         <button type="button" class="filled-btn" data-close>閉じる</button>
       </div>
     </div>
+  </dialog>
+
+  <dialog class="dialog location-dialog" id="location-dialog" aria-labelledby="location-title">
+    <form method="dialog" class="dialog-body" id="location-form">
+      <h2 class="dialog-title" id="location-title">ノートの保存先</h2>
+      <p class="dialog-text">
+        ノートは 1 タブ 1 ファイルの YAML として保存されます。iCloud Drive を選ぶと、ほかの Mac や iPhone の「ファイル」から読めます。
+      </p>
+      <fieldset class="location-bases">
+        <legend>保存先</legend>
+        <label class="location-option">
+          <input type="radio" name="location-base" value="icloud">
+          <span>iCloud Drive</span>
+        </label>
+        <label class="location-option">
+          <input type="radio" name="location-base" value="documents">
+          <span>ドキュメント</span>
+        </label>
+        <label class="location-option">
+          <input type="radio" name="location-base" value="custom">
+          <span>その他のフォルダ</span>
+        </label>
+      </fieldset>
+      <div class="text-field" id="location-name-field">
+        <input type="text" id="location-name" maxlength="120" autocomplete="off" placeholder=" " required>
+        <label for="location-name">フォルダ名</label>
+      </div>
+      <div class="text-field" id="location-path-field" hidden>
+        <input type="text" id="location-path" autocomplete="off" placeholder=" ">
+        <label for="location-path">フォルダのパス</label>
+      </div>
+      <p class="dialog-note location-current" id="location-current"></p>
+      <p class="dialog-note" id="location-note" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="text-btn" data-close>キャンセル</button>
+        <button type="submit" class="filled-btn" id="location-submit">この保存先を使う</button>
+      </div>
+    </form>
   </dialog>
 
   <script src="lib/errors.js"></script>
