@@ -26,6 +26,7 @@
 
   const SAME_INDENT = 1; // Monaco's WrappingIndent.Same
   const MIN_WRAPPED_COLUMNS = 12; // narrower than this, keep Monaco's indent
+  const LINKED_IMAGE_MARKER = /^\s*#\s*yaml-image:\/\/[\w-]+\?\S*&src=/;
 
   function report(error) {
     root.NT?.reportError?.(error, { boundary: "editor.monaco-wrap", level: "debug" });
@@ -84,7 +85,7 @@
         injected.push(injectedText);
         // Monaco reuses the previous result when only the width changed; that
         // result may carry our indent, so always break the line afresh
-        inner.addRequest(lineText, injectedText, null);
+        inner.addRequest(!injectedText && LINKED_IMAGE_MARKER.test(lineText) ? "" : lineText, injectedText, null);
       },
       finalize() {
         const results = inner.finalize();

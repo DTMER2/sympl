@@ -465,6 +465,18 @@
         <p class="dialog-note">「既定」に戻すと、ライト／ダークのテーマ色に戻ります。キーやコメントの色も、選んだ文字色に合わせて調整します。</p>
       </section>
 
+      <section class="settings-section">
+        <h3 class="settings-heading">同期</h3>
+        <label class="settings-toggle">
+          <span class="settings-toggle-copy">
+            <span class="settings-toggle-label" id="setting-file-extension-label">ノートを .md で保存</span>
+            <span class="settings-toggle-note" id="setting-file-extension-note">同じフォルダを使う端末では、同期ホストと MCP サーバーを更新してから有効にしてください。</span>
+            <span class="settings-toggle-note" id="setting-file-extension-status" role="status"></span>
+          </span>
+          <input type="checkbox" class="settings-switch" id="setting-file-extension" role="switch" aria-labelledby="setting-file-extension-label" aria-describedby="setting-file-extension-note setting-file-extension-status" disabled>
+        </label>
+      </section>
+
       <div class="dialog-actions">
         <button type="button" class="filled-btn" data-close>閉じる</button>
       </div>

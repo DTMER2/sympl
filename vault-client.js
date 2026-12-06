@@ -410,6 +410,17 @@
     }
   }
 
+  async function noteFileExtension(op, payload = {}, timeout = DEFAULT_TIMEOUT) {
+    const result = await request(op, payload, timeout);
+    if (!result?.ok) {
+      throw responseError(result, "同期ファイルの保存形式を取得または変更できません");
+    }
+    if (result.data?.extension !== "yaml" && result.data?.extension !== "md") {
+      throw hostError(ErrorCode.PROTOCOL, "同期ファイルの保存形式が不正です");
+    }
+    return result.data;
+  }
+
   function onChange(handler) {
     if (typeof handler !== "function") return () => false;
     changeHandlers.add(handler);
@@ -468,6 +479,8 @@
     listImages,
     getLocation,
     setLocation,
+    getNoteFileExtension: () => noteFileExtension("getNoteFileExtension"),
+    setNoteFileExtension: (payload) => noteFileExtension("setNoteFileExtension", payload, 60000),
     onChange,
     onStatus,
     disconnect,

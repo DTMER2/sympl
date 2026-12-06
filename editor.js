@@ -12,6 +12,8 @@
   const IMAGE_DEFAULT_WIDTH = 640;
   const IMAGE_MIN_WIDTH = 120;
   const IMAGE_ZONE_PADDING = 16;
+  const IMAGE_FILENAME = /\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i;
+  const IMAGE_REFERENCE = /^(\s*#\s*yaml-image:\/\/)([A-Za-z0-9_-]+)(?:\?([^\s]+))?/;
   const TAB_SEARCH_PAGE_SIZE = 30;
   const TAB_SEARCH_DECORATION_LIMIT = 2000;
   // 編集が止まってから保存するまでの時間。Vault 同期と打鍵がぶつからないよう長めにとる
@@ -102,6 +104,8 @@
     settingColonAssist: $("setting-colon-assist"),
     settingColonHalfWidth: $("setting-colon-half-width"),
     settingColonHalfWidthRow: $("colon-half-width-row"),
+    settingFileExtension: $("setting-file-extension"),
+    settingFileExtensionStatus: $("setting-file-extension-status"),
     settingBackground: $("setting-background"),
     settingText: $("setting-text"),
     resetBackground: $("reset-background"),
@@ -147,6 +151,9 @@
   let lastImageZoneSignature = "";
   let cancelImageResize = null;
   const enteringImageIds = new Set();
+  let imageMetadataDecorations = null;
+  let fileExtension = null;
+  let fileExtensionBusy = false;
   let finishImageRemoval = null;
   let cancelImagePreviewExit = null;
   let imagePreviewOpener = null;
@@ -1329,7 +1336,8 @@
     }
   }
 
-  function getImageObjectUrl(record) {
+  function getImageSource(record) {
+    if (record?.source) return record.source;
     if (!record?.blob) return "";
 
     let url = imageObjectUrls.get(record.id);
@@ -1340,23 +1348,36 @@
     return url;
   }
 
-  function readImageDimensions(file) {
+  function loadImageDimensions(source) {
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
       const image = new Image();
+      image.referrerPolicy = "no-referrer";
+      const timer = setTimeout(() => {
+        image.removeAttribute("src");
+        reject(new Error("Image load timed out"));
+      }, 10000);
       image.onload = () => {
+        clearTimeout(timer);
         resolve({
           width: image.naturalWidth || IMAGE_DEFAULT_WIDTH,
           height: image.naturalHeight || 480,
         });
-        URL.revokeObjectURL(url);
       };
       image.onerror = () => {
-        URL.revokeObjectURL(url);
+        clearTimeout(timer);
         reject(new Error("Failed to read image"));
       };
-      image.src = url;
+      image.src = source;
     });
+  }
+
+  async function readImageDimensions(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      return await loadImageDimensions(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   }
 
   async function prepareImageFile(file) {
@@ -1464,20 +1485,52 @@
     );
   }
 
+  function imageUrl(value) {
+    if (!value) return null;
+    try {
+      return new URL(value);
+    } catch {
+      return null;
+    }
+  }
+
+  function isRemoteImageUrl(url) {
+    return url && (url.protocol === "https:" || url.protocol === "http:") &&
+      !url.username && !url.password;
+  }
+
   function draggedImageUrl(transfer) {
     const template = document.createElement("template");
     template.innerHTML = transfer.getData("text/html");
     const source = template.content.querySelector("img")?.getAttribute("src");
-    const uri = transfer.getData("text/uri-list").split(/\r?\n/).find(
-      (line) => line && !line.startsWith("#")
-    );
+    const uris = transfer.getData("text/uri-list").split(/\r?\n/)
+      .map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+    const download = /^image\/[^:]+:[^:]*:(.+)$/i.exec(transfer.getData("DownloadURL"));
+    for (const [value, knownImage] of [
+      [source, true], [download?.[1], true],
+      ...uris.map((uri) => [uri, false]),
+      [transfer.getData("text/plain"), false],
+    ]) {
+      const url = imageUrl(value);
+      if (url?.protocol === "data:" && /^data:image\//i.test(url.href)) return url;
+      if (isRemoteImageUrl(url) && (knownImage || IMAGE_FILENAME.test(url.pathname))) return url;
+    }
+    return null;
+  }
+
+  async function fetchDroppedImage(url) {
     try {
-      const url = new URL(source || uri || transfer.getData("text/plain"));
-      if (url.protocol === "data:" && /^data:image\//i.test(url.href)) return url;
-      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
-      if (source || /\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i.test(url.pathname)) return url;
-    } catch {
-      return null;
+      const response = await fetch(url, {
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.type.startsWith("image/")) return blob;
+      }
+    } catch (error) {
+      if (url.protocol === "data:") throw error;
     }
     return null;
   }
@@ -1486,12 +1539,16 @@
     const transfer = event.dataTransfer;
     const model = editor?.getModel();
     if (!transfer || !model || !currentModelTabId) return;
-    const files = [...transfer.files].filter((file) => file.type.startsWith("image/"));
+    const candidates = transfer.files.length ? Array.from(transfer.files) :
+      Array.from(transfer.items, (item) => item.getAsFile()).filter(Boolean);
+    const files = candidates.filter((file) => file.type.startsWith("image/") ||
+      (!file.type && IMAGE_FILENAME.test(file.name)));
     const url = files.length ? null : draggedImageUrl(transfer);
     if (!files.length && !url) return;
 
     event.preventDefault();
     event.stopPropagation();
+    editor.removeDropIndicator?.();
     if (readOnlyMode) return;
     const position = editor.getTargetAtClientPoint(event.clientX, event.clientY)?.position;
     const context = { tabId: currentModelTabId, model };
@@ -1512,23 +1569,29 @@
     const canInsert = () => !readOnlyMode && !model.isDisposed() &&
       editor?.getModel() === model && currentModelTabId === tabId;
     try {
-      if (url) {
-        const response = await fetch(url, {
-          credentials: "omit",
-          referrerPolicy: "no-referrer",
-          signal: AbortSignal.timeout(15000),
-        });
-        if (!response.ok) throw new Error("Image download failed");
-        const blob = await response.blob();
-        if (!blob.type.startsWith("image/")) throw new Error("Expected image content");
-        files = [blob];
-      }
       const prepared = [];
+      if (url) {
+        const blob = await fetchDroppedImage(url);
+        if (!canInsert()) return;
+        if (blob) {
+          files = [blob];
+        } else if (isRemoteImageUrl(url)) {
+          // ブラウザーが画像データの読み取りを許可しない場合も、画像自体は表示できる。
+          const { width, height } = await loadImageDimensions(url.href);
+          prepared.push({
+            id: createImageId(),
+            displayWidth: Math.min(Math.max(width, IMAGE_MIN_WIDTH), IMAGE_DEFAULT_WIDTH),
+            source: url.href,
+            ratio: height / width,
+          });
+        }
+      }
       for (const file of files) {
         if (!canInsert()) return;
         prepared.push(await prepareImageFile(file));
       }
-      if (prepared.length === 0 || !canInsert()) return;
+      if (!canInsert()) return;
+      if (prepared.length === 0) throw new Error("No image to insert");
 
       const position = anchor
         ? model.getDecorationRange(anchor[0])?.getStartPosition()
@@ -1539,9 +1602,14 @@
       );
 
       // 画像は「1行の参照」として扱い、表示だけをその行の中に展開する
-      const markerLines = prepared.map(
-        (image) => `# yaml-image://${image.id}?w=${image.displayWidth}`
-      );
+      const markerLines = prepared.map((image) => {
+        const params = new URLSearchParams({ w: image.displayWidth });
+        if (image.source) {
+          params.set("src", image.source);
+          params.set("ratio", image.ratio);
+        }
+        return `# yaml-image://${image.id}?${params}`;
+      });
       const text = `${markerLines.join("\n")}\n`;
 
       editor.pushUndoStop();
@@ -1572,18 +1640,23 @@
   }
 
   function scanImageReferences(model) {
-    const pattern =
-      /^\s*#\s*yaml-image:\/\/([A-Za-z0-9_-]+)(?:\?w=(\d+))?/;
     const references = [];
 
     for (let lineNumber = 1; lineNumber <= model.getLineCount(); lineNumber++) {
-      const match = model.getLineContent(lineNumber).match(pattern);
+      const match = model.getLineContent(lineNumber).match(IMAGE_REFERENCE);
       if (!match) continue;
 
-      const width = Number(match[2]);
+      const params = new URLSearchParams(match[3]);
+      const width = Number(params.get("w"));
+      const url = imageUrl(params.get("src"));
+      const ratio = Number(params.get("ratio"));
       references.push({
         lineNumber,
-        id: match[1],
+        id: match[2],
+        source: isRemoteImageUrl(url) ? url.href : null,
+        ratio: ratio > 0 && ratio <= IMAGE_MAX_DIMENSION * 16 ? ratio : 0.5,
+        metadataColumn: match[0].indexOf("&src=") + 1,
+        markerEndColumn: match[0].length + 1,
         width:
           Number.isFinite(width) && width > 0 ? width : IMAGE_DEFAULT_WIDTH,
       });
@@ -1604,6 +1677,7 @@
     finishImageRemoval?.();
     cancelImageResize?.();
     enteringImageIds.clear();
+    imageMetadataDecorations?.clear();
     imageZoneGeneration += 1;
     clearTimeout(imageZoneTimer);
     imageZoneTimer = null;
@@ -1644,10 +1718,17 @@
       clearImageZones();
       return;
     }
+    imageMetadataDecorations?.set(references.filter(({ metadataColumn }) => metadataColumn > 0)
+      .map(({ lineNumber, metadataColumn, markerEndColumn }) => ({
+        range: new monaco.Range(lineNumber, metadataColumn, lineNumber, markerEndColumn),
+        options: { inlineClassName: "note-image-metadata" },
+      })));
 
     const entries = [];
     for (const reference of references) {
-      const record = await loadImageRecord(reference.id);
+      const record = reference.source
+        ? { source: reference.source, width: 1, height: reference.ratio }
+        : await loadImageRecord(reference.id);
       if (generation !== imageZoneGeneration) return;
       entries.push({ reference, record });
     }
@@ -1662,9 +1743,7 @@
 
     const layout = editor.getLayoutInfo();
     const maxWidth = Math.max(1, layout.contentWidth - IMAGE_ZONE_PADDING);
-    const signature = `${layout.contentWidth}|${references
-      .map((reference) => `${reference.lineNumber}:${reference.id}:${reference.width}`)
-      .join("|")}`;
+    const signature = JSON.stringify([layout.contentWidth, references]);
 
     if (
       signature === lastImageZoneSignature &&
@@ -1768,22 +1847,22 @@
     const preview = document.createElement("button");
     preview.type = "button";
     preview.className = "note-image-preview";
-    preview.setAttribute("aria-label", "貼り付け画像を拡大");
-    preview.title = "選択中にクリック、または Enter キーで拡大";
+    preview.setAttribute("aria-label", "画像を拡大");
+    preview.title = "クリック、または Enter キーで拡大";
     const image = document.createElement("img");
-    image.src = getImageObjectUrl(record);
+    image.referrerPolicy = "no-referrer";
+    image.src = getImageSource(record);
+    if (record.source) {
+      image.addEventListener("error", () => {
+        image.alt = "画像を読み込めませんでした";
+      }, { once: true });
+    }
     image.alt = "";
     image.draggable = false;
     image.decoding = "async";
     preview.append(image);
-    let wasSelected = false;
-    preview.addEventListener("pointerdown", () => {
-      wasSelected = figure.contains(document.activeElement);
-    });
-    preview.addEventListener("click", (event) => {
-      preview.focus({ preventScroll: true });
-      if (wasSelected || event.detail === 0) openImagePreview(record, figure);
-      wasSelected = false;
+    preview.addEventListener("click", () => {
+      openImagePreview(record, figure);
     });
 
     const handle = document.createElement("button");
@@ -1836,12 +1915,14 @@
   }
 
   function openImagePreview(record, figure) {
-    if (!record?.blob || els.imagePreviewDialog.open) return;
+    const source = getImageSource(record);
+    if (!source || els.imagePreviewDialog.open) return;
     imagePreviewOpener = {
       model: editor?.getModel(),
       key: figure.dataset.imageKey,
     };
-    els.imagePreviewImage.src = getImageObjectUrl(record);
+    els.imagePreviewImage.referrerPolicy = "no-referrer";
+    els.imagePreviewImage.src = source;
     els.imagePreviewDialog.showModal();
   }
 
@@ -2013,30 +2094,26 @@
     const model = editor?.getModel();
     if (!model || !monaco || readOnlyMode) return;
 
-    const { id: imageId } = reference;
     const target = findImageReference(model, reference);
     if (!target) return;
 
     const { lineNumber } = target;
     const safeWidth = Math.max(IMAGE_MIN_WIDTH, Math.round(width));
-    const pattern = new RegExp(
-      `yaml-image:\\/\\/${escapeRegExp(imageId)}(?:\\?w=\\d+)?`
-    );
-
-    const match = model.getLineContent(lineNumber).match(pattern);
+    const match = model.getLineContent(lineNumber).match(IMAGE_REFERENCE);
     if (!match) return;
 
-    const start = match.index;
+    const params = new URLSearchParams(match[3]);
+    params.set("w", String(safeWidth));
     editor.pushUndoStop();
     editor.executeEdits("resize-image", [
       {
         range: new monaco.Range(
           lineNumber,
-          start + 1,
+          1,
           lineNumber,
-          start + match[0].length + 1
+          match[0].length + 1
         ),
-        text: `yaml-image://${imageId}?w=${safeWidth}`,
+        text: `${match[1]}${match[2]}?${params}`,
         forceMoveMarkers: true,
       },
     ]);
@@ -2396,7 +2473,7 @@
     if (els.tabSearch.inert) return;
     const activeTabId = getActiveTab()?.id;
     const previous = tabSearchMatches[tabSearchIndex];
-    if (reset || previous?.tabId !== activeTabId) tabSearchIndex = -1;
+    if (reset || (!tabSearchPanelOpen && previous?.tabId !== activeTabId)) tabSearchIndex = -1;
 
     const query = els.tabSearchInput.value;
     const tabs = getActiveDoc()?.tabs ?? [];
@@ -2555,7 +2632,7 @@
     const group = tabSearchSnapshot.groups[index];
     if (!group) return;
     if (tabSearchResultTabId !== group.tab.id) {
-      selectTabSearchMatch(group.start, { keepPanelOpen: true, restoreInputFocus: false });
+      previewTabSearchMatch(group.start);
     }
     const button = els.tabSearchResultTabs.children[index];
     if (focus) button.focus();
@@ -2564,9 +2641,9 @@
 
   function stepTabSearchResultTab(direction) {
     const groups = tabSearchSnapshot?.groups ?? [];
-    if (groups.length < 2) return false;
     const current = groups.findIndex(({ tab }) => tab.id === tabSearchResultTabId);
-    const index = (Math.max(0, current) + direction + groups.length) % groups.length;
+    const index = current + direction;
+    if (current < 0 || index < 0 || index >= groups.length) return false;
     tabSearchPanelOpen = true;
     selectTabSearchResultTab(index);
     return true;
@@ -2649,7 +2726,7 @@
     tabSearchDecorations.set(decorations);
   }
 
-  function moveTabSearch(direction, options) {
+  function moveTabSearch(direction) {
     if (!editor) return;
     refreshTabSearch();
     const total = tabSearchMatches.length;
@@ -2657,14 +2734,49 @@
     const index = tabSearchIndex < 0
       ? (direction > 0 ? 0 : total - 1)
       : (tabSearchIndex + direction + total) % total;
-    selectTabSearchMatch(index, options);
+    selectTabSearchMatch(index);
   }
 
   function focusCurrentTabSearchResult() {
     els.tabSearchResults.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
   }
 
-  function selectTabSearchMatch(index, { keepPanelOpen = false, restoreInputFocus = true } = {}) {
+  function previewTabSearchMatch(index) {
+    const match = tabSearchMatches[index];
+    if (!match) return;
+    tabSearchIndex = index;
+    tabSearchResultTabId = match.tabId;
+    const group = tabSearchSnapshot.groups.find(({ tab }) => tab.id === match.tabId);
+    tabSearchPage = Math.floor((index - group.start) / TAB_SEARCH_PAGE_SIZE);
+    tabSearchPanelOpen = true;
+    renderTabSearchCount();
+    els.tabSearchResults.querySelector('[aria-current="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }
+
+  function moveTabSearchPreview(direction, result) {
+    const group = tabSearchSnapshot?.groups.find(({ tab }) => tab.id === tabSearchResultTabId);
+    if (!group) return;
+    const first = group.start + tabSearchPage * TAB_SEARCH_PAGE_SIZE;
+    const last = Math.min(first + TAB_SEARCH_PAGE_SIZE, group.end) - 1;
+    if (!result) {
+      const index = tabSearchIndex >= first && tabSearchIndex <= last
+        ? tabSearchIndex
+        : direction > 0 ? first : last;
+      previewTabSearchMatch(index);
+    } else {
+      const index = Number(result.dataset.resultIndex) + direction;
+      if (index > last) return;
+      if (index < first) {
+        els.tabSearchResultTabs.querySelector('[aria-selected="true"]')?.focus();
+        return;
+      }
+      previewTabSearchMatch(index);
+    }
+    focusCurrentTabSearchResult();
+  }
+
+  function selectTabSearchMatch(index) {
     const match = tabSearchMatches[index];
     if (!editor || !match) return;
     const { tabId } = match;
@@ -2675,17 +2787,12 @@
     tabSearchResultTabId = tabId;
     const group = tabSearchSnapshot.groups.find(({ tab }) => tab.id === tabId);
     tabSearchPage = Math.floor((index - group.start) / TAB_SEARCH_PAGE_SIZE);
-    if (restoreInputFocus && els.tabSearchPanel.contains(document.activeElement)) {
+    if (els.tabSearchPanel.contains(document.activeElement)) {
       els.tabSearchInput.focus();
     }
-    tabSearchPanelOpen = keepPanelOpen;
+    tabSearchPanelOpen = false;
     renderTabSearchCount();
     editor.revealRangeInCenter(range);
-    if (keepPanelOpen) {
-      els.tabSearchResults
-        .querySelector('[aria-current="true"]')
-        ?.scrollIntoView({ block: "nearest" });
-    }
   }
 
   function setTabSearchPanelOpen(open) {
@@ -3882,10 +3989,63 @@
     els.resetText.disabled = !settings.textColor;
   }
 
+  function showFileExtensionStatus(message) {
+    els.settingFileExtension.checked = fileExtension === "md";
+    els.settingFileExtension.disabled = fileExtensionBusy || fileExtension === null || readOnlyMode;
+    els.settingFileExtensionStatus.textContent = message;
+  }
+
+  async function readFileExtension() {
+    if (fileExtensionBusy) return;
+    fileExtension = null;
+    if (!vaultClient?.isAvailable?.()) {
+      showFileExtensionStatus("同期フォルダに接続すると変更できます。");
+      return;
+    }
+    fileExtensionBusy = true;
+    showFileExtensionStatus("保存形式を確認中…");
+    try {
+      const result = await vaultClient.getNoteFileExtension();
+      if (result.root === vaultRoot) fileExtension = result.extension;
+    } catch (error) {
+      const message = error.code === "HOST_UNAVAILABLE" || error.code === "HOST_TIMEOUT"
+        ? "同期ホストに接続できませんでした。"
+        : "形式を確認できません。同期ホストを最新版に更新してください。";
+      els.settingFileExtensionStatus.textContent = message;
+      return;
+    } finally {
+      fileExtensionBusy = false;
+    }
+    showFileExtensionStatus(fileExtension ? `現在の同期フォルダに .${fileExtension} で保存します。` : "同期フォルダが切り替わりました。");
+  }
+
+  async function changeFileExtension() {
+    if (fileExtensionBusy || !fileExtension || readOnlyMode) return;
+    const extension = els.settingFileExtension.checked ? "md" : "yaml";
+    fileExtensionBusy = true;
+    els.settingFileExtension.disabled = true;
+    els.settingFileExtensionStatus.textContent = `既存のノートを .${extension} に変更中…`;
+    try {
+      const result = await vaultClient.setNoteFileExtension({ root: vaultRoot, extension });
+      fileExtension = result.root === vaultRoot ? result.extension : null;
+      els.settingFileExtensionStatus.textContent = fileExtension
+        ? `現在の同期フォルダに .${fileExtension} で保存します。`
+        : "同期フォルダが切り替わりました。";
+    } catch (error) {
+      if (error.code === "HOST_TIMEOUT" || error.code === "HOST_UNAVAILABLE") fileExtension = null;
+      els.settingFileExtensionStatus.textContent = error.message || "保存形式を変更できませんでした。";
+    } finally {
+      fileExtensionBusy = false;
+      els.settingFileExtension.checked = fileExtension === "md";
+      els.settingFileExtension.disabled = fileExtension === null || readOnlyMode;
+    }
+  }
+
   function openSettings() {
     closeMenu({ restoreFocus: false });
     renderSettings();
     els.settingsDialog.showModal();
+    runInBackground(readFileExtension(), "editor.vault");
   }
 
   /* ---------- Snackbar ---------- */
@@ -4180,6 +4340,7 @@
     // 「キー: 値」の折り返しを値の位置に揃え、折り返した行での IME の表示を直す
     NT.monacoWrap?.install(editor, monaco);
     tabSearchDecorations = editor.createDecorationsCollection();
+    imageMetadataDecorations = editor.createDecorationsCollection();
     editor.onDidChangeModel(renderTabSearchHighlights);
 
     editor.onDidFocusEditorText(() => {
@@ -4187,6 +4348,7 @@
       applyYamlLanguageConfiguration();
     });
     editor.onDidChangeCursorSelection(({ selection }) => {
+      if (tabSearchPanelOpen) return;
       const match = tabSearchMatches[tabSearchIndex];
       if (!match) return;
       if (
@@ -4662,6 +4824,9 @@
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
     els.openSettings.addEventListener("click", openSettings);
+    els.settingFileExtension.addEventListener("change", () => {
+      runInBackground(changeFileExtension(), "editor.vault");
+    });
     els.settingColonAssist.addEventListener("change", () => {
       settings.colonAssist = els.settingColonAssist.checked;
       updateColonControls();
@@ -4737,12 +4902,19 @@
       if (tab) selectTabSearchResultTab(Number(tab.dataset.resultTabIndex));
     });
     els.tabSearchResultTabs.addEventListener("keydown", (event) => {
+      if (isImeKey(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const index = Number(event.target.dataset?.resultTabIndex);
       if (!Number.isInteger(index)) return;
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        if (event.key === "ArrowUp") els.tabSearchInput.focus();
+        else moveTabSearchPreview(1);
+        return;
+      }
       const total = tabSearchSnapshot.groups.length;
       const positions = {
-        ArrowLeft: (index - 1 + total) % total,
-        ArrowRight: (index + 1) % total,
+        ArrowLeft: Math.max(0, index - 1),
+        ArrowRight: Math.min(total - 1, index + 1),
         Home: 0,
         End: total - 1,
       };
@@ -4755,11 +4927,12 @@
       if (!(target instanceof Element)) return;
       const result = target.closest("button[data-result-index]");
       if (!result) return;
-      selectTabSearchMatch(Number(result.dataset.resultIndex), {
-        keepPanelOpen: true,
-        restoreInputFocus: false,
-      });
+      previewTabSearchMatch(Number(result.dataset.resultIndex));
       focusCurrentTabSearchResult();
+    });
+    els.tabSearchResults.addEventListener("dblclick", (event) => {
+      const result = event.target instanceof Element && event.target.closest(".tab-search-result");
+      if (result) selectTabSearchMatch(Number(result.dataset.resultIndex));
     });
     for (const [button, direction] of [[els.tabSearchPagePrev, -1], [els.tabSearchPageNext, 1]]) {
       button.addEventListener("click", () => {
@@ -4774,6 +4947,9 @@
       if (event.key === "Escape") {
         event.preventDefault();
         setTabSearchOpen(false);
+      } else if (event.key === "Enter" && onResult) {
+        event.preventDefault();
+        selectTabSearchMatch(Number(onResult.dataset.resultIndex));
       } else if (event.key === "Enter" && event.target === els.tabSearchInput) {
         event.preventDefault();
         moveTabSearch(event.shiftKey ? -1 : 1);
@@ -4782,16 +4958,12 @@
         (event.target === els.tabSearchInput || onResult) &&
         !event.metaKey &&
         !event.ctrlKey &&
-        !event.altKey
+        !event.altKey &&
+        !event.shiftKey
       ) {
         event.preventDefault();
-        moveTabSearch(event.key === "ArrowDown" ? 1 : -1, {
-          keepPanelOpen: true,
-          restoreInputFocus: false,
-        });
-        focusCurrentTabSearchResult();
+        moveTabSearchPreview(event.key === "ArrowDown" ? 1 : -1, onResult);
       } else if (
-        // 検索欄では ← / → は文字カーソルを動かす。結果の行にいるときだけタブを替える
         (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
         !event.metaKey &&
         !event.ctrlKey &&
@@ -4799,8 +4971,8 @@
         !event.shiftKey &&
         onResult
       ) {
+        event.preventDefault();
         if (stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1)) {
-          event.preventDefault();
           focusCurrentTabSearchResult();
         }
       }
@@ -4918,9 +5090,9 @@
     els.editorHost.addEventListener("dragover", (event) => {
       const types = event.dataTransfer?.types ?? [];
       if (readOnlyMode || !types.some((type) =>
-        ["Files", "text/html", "text/uri-list"].includes(type))) return;
+        ["Files", "text/html", "text/uri-list", "text/plain", "DownloadURL"].includes(type))) return;
       event.preventDefault();
-    });
+    }, true);
     els.editorHost.addEventListener("drop", handleImageDrop, true);
 
     els.imagePreviewDialog.addEventListener("click", (event) => {
@@ -5032,7 +5204,9 @@
     if (compactQuery.matches && isDrawerOpen()) {
       closeDrawer({ restoreFocus: false });
     }
-    setTabSearchOpen(els.tabSearch.inert);
+    const opening = els.tabSearch.inert;
+    setTabSearchOpen(opening, { restoreFocus: !editor });
+    if (!opening) editor?.focus();
   }
 
   // Chrome のメニューに奪われない範囲で ⌘Y / Ctrl+Y をやり直しに割り当てる
