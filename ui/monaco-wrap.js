@@ -17,7 +17,8 @@
  *    from the line's start to the cursor; if they are on different rows of a
  *    wrapped line it gives up positioning it, and the textarea, showing the
  *    whole line, stays at the start of the cursor's row on top of the text.
- *    The visible part is moved to start at the cursor's row instead.
+ *    The visible part is cut to the cursor's row instead (start and end),
+ *    whichever row of the wrapped line the cursor is on.
  *
  * Classic script, after lib/yaml-wrap.js. Exposes NT.monacoWrap.install.
  */
@@ -180,7 +181,15 @@
         const end = this.endPosition;
         if (!start || !end || start.lineNumber === end.lineNumber) return;
         const viewModel = this._context.viewModel;
-        const rowStart = new start.constructor(end.lineNumber, viewModel.getLineMinColumn(end.lineNumber));
+        // Keep only the cursor's row: the textarea is drawn on that row, so
+        // the text shown in it must start and end there too
+        const row =
+          viewModel.getPrimaryCursorState?.()?.viewState?.position?.lineNumber ?? end.lineNumber;
+        const Position = start.constructor;
+        const rowStart =
+          start.lineNumber < row ? new Position(row, viewModel.getLineMinColumn(row)) : start;
+        const rowEnd =
+          end.lineNumber > row ? new Position(row, viewModel.getLineMaxColumn(row)) : end;
         const modelStart = viewModel.coordinatesConverter.convertViewPositionToModelPosition(start);
         const modelRowStart = viewModel.coordinatesConverter.convertViewPositionToModelPosition(rowStart);
         const skipped = viewModel.model.getValueInRange({
@@ -192,8 +201,9 @@
         const fontInfo = editor.getOption(monaco.editor.EditorOption.fontInfo);
         this.widthOfHiddenLineTextBefore = this.__ntHiddenWidth + textWidth(skipped, fontInfo);
         this.startPosition = rowStart;
+        this.endPosition = rowEnd;
         this.visibleTextareaStart = visibleRangeProvider.visibleRangeForPosition(rowStart);
-        this.visibleTextareaEnd = visibleRangeProvider.visibleRangeForPosition(end);
+        this.visibleTextareaEnd = visibleRangeProvider.visibleRangeForPosition(rowEnd);
       } catch (error) {
         report(error);
       }
