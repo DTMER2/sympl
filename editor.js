@@ -1024,13 +1024,22 @@
 
   /* ---------- Rail ---------- */
 
-  function filteredDocuments() {
-    const query = els.docSearch.value.trim().toLowerCase();
-    const documents = sortedDocuments();
-    if (!query) return documents;
+  const railExpansion = new Map();
 
-    // ドキュメント名だけで絞り込む。本文の中は、エディタの検索（Mod+F）で探す
-    return documents.filter((doc) => doc.title.toLowerCase().includes(query));
+  function railSearchText(text) {
+    return text.normalize("NFKC").trim().toLowerCase();
+  }
+
+  function railSearchResult(doc, query) {
+    const titleMatches = railSearchText(doc.title).includes(query);
+    const matchingTabs = query
+      ? doc.tabs.filter((tab) => railSearchText(tab.title).includes(query))
+      : [];
+    return {
+      visible: titleMatches || matchingTabs.length > 0,
+      showMatches: matchingTabs.length > 0,
+      tabs: matchingTabs.length ? matchingTabs : doc.tabs,
+    };
   }
 
   // 描画は領域ごとに閉じ込める。失敗した領域だけがフォールバックになる
@@ -1041,17 +1050,53 @@
   }
 
   function renderRailContent() {
-    const documents = filteredDocuments();
+    const query = railSearchText(els.docSearch.value);
     const fragment = document.createDocumentFragment();
+    const focused = railFocusWithin(els.docList);
 
-    for (const doc of documents) {
+    for (const doc of sortedDocuments()) {
+      const result = railSearchResult(doc, query);
+      if (!result.visible) continue;
       const item = document.createElement("li");
       item.className = "doc-item";
+
+      const heading = document.createElement("div");
+      heading.className = "doc-item-heading";
+
+      const disclosure = document.createElement("button");
+      disclosure.type = "button";
+      disclosure.className = "icon-btn doc-disclosure";
+      disclosure.dataset.railFocus = `disclosure-${doc.id}`;
+      disclosure.setAttribute("aria-label", t("doc.tabsFor", { title: doc.title }));
+      disclosure.append(icon("disclosure"));
+
+      const children = document.createElement("ul");
+      children.className = "doc-children";
+      children.id = `rail-tabs-${doc.id}`;
+      const branch = document.createElement("div");
+      branch.className = "doc-branch";
+      branch.append(children);
+      disclosure.setAttribute("aria-controls", children.id);
+      const setExpanded = (expanded) => {
+        if (!expanded && branch.contains(document.activeElement)) {
+          disclosure.focus({ preventScroll: true });
+        }
+        disclosure.setAttribute("aria-expanded", String(expanded));
+        branch.inert = !expanded;
+        if (expanded) renderRailTabs(doc, children);
+      };
+      setExpanded(result.showMatches || (railExpansion.get(doc.id) ?? (doc.id === state.activeDocumentId)));
+      disclosure.addEventListener("click", () => {
+        const expanded = branch.inert;
+        if (!query) railExpansion.set(doc.id, expanded);
+        setExpanded(expanded);
+      });
 
       const button = document.createElement("button");
       button.type = "button";
       button.className = "doc-row";
       button.dataset.docId = doc.id;
+      button.dataset.railFocus = `doc-${doc.id}`;
 
       if (doc.id === state.activeDocumentId) {
         button.setAttribute("aria-current", "true");
@@ -1059,28 +1104,22 @@
 
       const iconWrap = document.createElement("span");
       iconWrap.className = "doc-row-icon";
-      iconWrap.append(icon("note"));
-
-      const copy = document.createElement("span");
-      copy.className = "doc-copy";
+      iconWrap.append(icon("folder"));
 
       const name = document.createElement("span");
       name.className = "doc-name";
-      name.textContent = doc.title;
+      const count = document.createElement("span");
+      count.className = "doc-count";
+      count.setAttribute("aria-hidden", "true");
 
-      const meta = document.createElement("span");
-      meta.className = "doc-meta";
-      meta.textContent = t("doc.meta", { count: doc.tabs.length, time: relativeTime(doc.updatedAt) });
-
-      copy.append(name, meta);
-      button.append(iconWrap, copy);
+      button.append(iconWrap, name, count);
       button.addEventListener("click", () => openDocument(doc.id));
 
       const menuButton = document.createElement("button");
       menuButton.type = "button";
       menuButton.className = "icon-btn doc-row-menu";
       menuButton.dataset.menuDocId = doc.id;
-      menuButton.setAttribute("aria-label", t("doc.actionsFor", { title: doc.title }));
+      menuButton.dataset.railFocus = `menu-${doc.id}`;
       menuButton.setAttribute("aria-haspopup", "menu");
       menuButton.setAttribute("aria-expanded", "false");
       menuButton.title = t("doc.actions");
@@ -1090,13 +1129,17 @@
         openDocumentMenu(doc.id, menuButton);
       });
 
-      item.append(button, menuButton);
+      heading.append(disclosure, button, menuButton);
+      item.append(heading, branch);
+      updateDocRow(doc, button);
       fragment.append(item);
     }
 
+    const empty = !fragment.firstChild;
     els.docList.replaceChildren(fragment);
+    restoreRailFocus(els.docList, focused);
 
-    if (documents.length === 0) {
+    if (empty) {
       els.railEmpty.hidden = false;
       els.railEmpty.textContent =
         loadError !== null
@@ -1109,25 +1152,57 @@
     }
   }
 
-  function updateDocRow(doc) {
-    if (!doc) return;
-    const row = els.docList.querySelector(`[data-doc-id="${doc.id}"]`);
-    if (!row) return;
-
-    const name = row.querySelector(".doc-name");
-    const meta = row.querySelector(".doc-meta");
-    if (name) name.textContent = doc.title;
-    if (meta) {
-      meta.textContent = t("doc.meta", { count: doc.tabs.length, time: relativeTime(doc.updatedAt) });
-    }
+  function railFocusWithin(list) {
+    const focused = document.activeElement;
+    return list.contains(focused) ? focused.dataset.railFocus : null;
   }
 
-  function setActiveRow(docId) {
-    for (const row of els.docList.querySelectorAll(".doc-row")) {
-      const active = row.dataset.docId === docId;
-      if (active) row.setAttribute("aria-current", "true");
-      else row.removeAttribute("aria-current");
+  function restoreRailFocus(list, key) {
+    if (!key) return;
+    list.querySelector(`[data-rail-focus="${CSS.escape(key)}"]`)
+      ?.focus({ preventScroll: true });
+  }
+
+  function renderRailTabs(doc, list) {
+    const focused = railFocusWithin(list);
+    const fragment = document.createDocumentFragment();
+    const { tabs } = railSearchResult(doc, railSearchText(els.docSearch.value));
+    for (const tab of tabs) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "doc-row doc-tab-row";
+      button.dataset.railFocus = `rail-tab-${doc.id}-${tab.id}`;
+      if (state.activeDocumentId === doc.id && doc.activeTabId === tab.id) {
+        button.setAttribute("aria-current", "page");
+      }
+      button.title = tab.title;
+      const name = document.createElement("span");
+      name.className = "doc-name";
+      name.textContent = tab.title;
+      button.append(icon("note"), name);
+      button.addEventListener("click", () => openDocument(doc.id, tab.id));
+      item.append(button);
+      fragment.append(item);
     }
+    list.replaceChildren(fragment);
+    restoreRailFocus(list, focused);
+  }
+
+  function updateDocRow(doc, row = els.docList.querySelector(`[data-doc-id="${CSS.escape(doc.id)}"]`)) {
+    if (!row) return;
+
+    row.querySelector(".doc-name").textContent = doc.title;
+    row.querySelector(".doc-count").textContent = doc.tabs.length;
+    row.setAttribute("aria-label", t("doc.rowLabel", { title: doc.title, count: doc.tabs.length }));
+    row.title = `${doc.title}\n${relativeTime(doc.updatedAt)}`;
+    row.previousElementSibling.setAttribute("aria-label", t("doc.tabsFor", { title: doc.title }));
+    row.nextElementSibling.setAttribute("aria-label", t("doc.actionsFor", { title: doc.title }));
+  }
+
+  function refreshRailAfterRename(doc) {
+    if (railSearchText(els.docSearch.value)) renderRail();
+    else updateDocRow(doc);
   }
 
   /* ---------- Tabs ---------- */
@@ -1219,6 +1294,8 @@
     }
 
     els.tabs.append(fragment);
+    const railTabs = document.getElementById(`rail-tabs-${doc.id}`);
+    if (railTabs && !railTabs.parentElement.inert) renderRailTabs(doc, railTabs);
 
     const activeTab = getActiveTab(doc);
     if (activeTab) {
@@ -1399,7 +1476,7 @@
     revision += 1;
 
     renderTabs();
-    updateDocRow(found.doc);
+    refreshRailAfterRename(found.doc);
     scheduleSave();
 
     requestAnimationFrame(() => {
@@ -1445,9 +1522,7 @@
       els.docTitle.value = doc.title;
     }
 
-    updateDocRow(doc);
-
-    if (els.docSearch.value.trim()) renderRail();
+    refreshRailAfterRename(doc);
     scheduleSave();
 
     requestAnimationFrame(() => {
@@ -1776,13 +1851,19 @@
 
   /* ---------- Documents ---------- */
 
-  function openDocument(docId) {
+  function openDocument(docId, tabId = null) {
     const doc = state.documents.find((candidate) => candidate.id === docId);
     if (!doc) return;
 
-    if (state.activeDocumentId !== docId) {
+    const tab = tabId ? doc.tabs.find((candidate) => candidate.id === tabId) : null;
+    const tabChanged = tab && doc.activeTabId !== tab.id;
+    if (state.activeDocumentId !== docId || tabChanged) {
       saveCurrentViewState();
       state.activeDocumentId = docId;
+      if (tabChanged) {
+        doc.activeTabId = tab.id;
+        doc.updatedAt = now();
+      }
       ensureActiveTab(doc);
       revision += 1;
       scheduleSave();
@@ -1790,7 +1871,6 @@
 
     closeDrawer({ restoreFocus: false });
     renderRail();
-    setActiveRow(docId);
     renderWorkspace();
     applyView();
 
@@ -1835,6 +1915,7 @@
 
     const wasActive = state.activeDocumentId === docId;
     const [doc] = state.documents.splice(index, 1);
+    railExpansion.delete(doc.id);
 
     for (const tab of doc.tabs) disposeTabModel(tab.id);
 
@@ -2865,7 +2946,7 @@
       doc.title = els.docTitle.value;
       doc.updatedAt = now();
       revision += 1;
-      updateDocRow(doc);
+      refreshRailAfterRename(doc);
       scheduleSave();
     });
 
@@ -2884,7 +2965,7 @@
         if (doc) {
           doc.title = titleEditStart;
           els.docTitle.value = titleEditStart;
-          updateDocRow(doc);
+          refreshRailAfterRename(doc);
           revision += 1;
           scheduleSave();
         }
@@ -2902,7 +2983,7 @@
         els.docTitle.value = title;
         doc.updatedAt = now();
         revision += 1;
-        updateDocRow(doc);
+        refreshRailAfterRename(doc);
         scheduleSave();
       }
     });

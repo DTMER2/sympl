@@ -388,6 +388,7 @@ button {
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
+  gap: var(--space-1);
   min-height: 0;
   margin: 0;
   padding: 0 var(--rail-content-padding) var(--space-3);
@@ -399,19 +400,41 @@ button {
 }
 
 .doc-item {
-  position: relative;
   flex: none;
 }
 
-/* Navigation drawer item */
+.doc-item-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  transition: background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
+}
+
+.doc-item-heading > button::after {
+  display: none;
+}
+
+.doc-item-heading:hover,
+.doc-item-heading:has(.doc-row[aria-current]) {
+  background-color: var(--md-sys-color-surface-container-high);
+}
+
+.doc-item-heading:hover:has(.doc-row[aria-current]),
+.doc-item-heading:has(button:active) {
+  background-color: var(--md-sys-color-surface-container-highest);
+}
+
 .doc-row {
   display: grid;
-  grid-template-columns: var(--md-sys-size-icon) minmax(0, 1fr);
+  grid-template-columns: var(--space-4) minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   width: 100%;
-  min-height: var(--nt-drawer-item-height);
-  padding: var(--space-2) var(--space-14) var(--space-2) var(--space-4);
+  min-width: 0;
+  min-height: var(--space-10);
+  padding: var(--space-2);
   border: 0;
   border-radius: var(--md-sys-shape-corner-full);
   background: transparent;
@@ -425,15 +448,76 @@ button {
   place-items: center;
 }
 
-.doc-row[aria-current="true"] {
+.doc-row .icon,
+.doc-disclosure .icon {
+  width: var(--space-4);
+  height: var(--space-4);
+}
+
+.doc-tab-row[aria-current] {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
 
-.doc-copy {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.doc-disclosure .icon {
+  transition: transform var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+.doc-disclosure[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+
+.doc-item-heading > .icon-btn {
+  width: var(--space-8);
+  height: var(--space-10);
+}
+
+.doc-branch {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    opacity var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    visibility 0ms;
+}
+
+.doc-branch[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0ms, 0ms, var(--md-sys-motion-duration-short4);
+}
+
+.doc-children {
+  min-height: 0;
+  margin: 0 0 0 var(--space-14);
+  padding: 0 0 0 var(--space-1);
+  border-left: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
+  overflow: hidden;
+  list-style: none;
+}
+
+.doc-children > li:first-child {
+  padding-top: var(--space-1);
+}
+
+.doc-children > li + li {
+  margin-top: var(--space-1);
+}
+
+.doc-children > li:last-child {
+  padding-bottom: var(--space-1);
+}
+
+.doc-tab-row {
+  grid-template-columns: var(--space-4) minmax(0, 1fr);
+  min-height: var(--space-9);
+}
+
+.doc-tab-row:focus-visible {
+  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
 }
 
 .doc-name {
@@ -447,29 +531,17 @@ button {
   white-space: nowrap;
 }
 
-.doc-meta {
-  overflow: hidden;
+.doc-count {
   color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-body-small-size);
-  line-height: var(--md-sys-typescale-body-small-line-height);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-variant-numeric: tabular-nums;
 }
 
-.doc-row[aria-current="true"] .doc-name,
-.doc-row[aria-current="true"] .doc-meta {
-  color: var(--md-sys-color-on-secondary-container);
+.doc-tab-row .doc-name {
+  font-weight: var(--md-sys-typescale-body-medium-weight);
 }
 
-.doc-item > .doc-row-menu {
-  position: absolute;
-  top: 50%;
-  right: var(--space-2);
-  z-index: 1;
-  transform: translateY(-50%);
-}
-
-.doc-row[aria-current="true"] + .doc-row-menu {
+.doc-tab-row[aria-current] .doc-name {
   color: var(--md-sys-color-on-secondary-container);
 }
 

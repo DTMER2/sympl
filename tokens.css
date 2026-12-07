@@ -202,7 +202,6 @@
   /* The cross-tab search results lie over the editor; kept low so most of it stays in view. */
   --nt-search-panel-max-height: min(40dvh, 20rem);
   --nt-drawer-width-wide: 344px;
-  --nt-drawer-item-height: 56px;
   --nt-top-app-bar-height: 64px;
   --nt-tab-height: 48px;
   --nt-tab-min-width: 96px;
