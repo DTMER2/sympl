@@ -17,8 +17,8 @@
  *    from the line's start to the cursor; if they are on different rows of a
  *    wrapped line it gives up positioning it, and the textarea, showing the
  *    whole line, stays at the start of the cursor's row on top of the text.
- *    The visible part is cut to the cursor's row instead (start and end),
- *    whichever row of the wrapped line the cursor is on.
+ *    Keep the textarea on the cursor's visual row for IME positioning and
+ *    show the composition text through Monaco's own rendered lines.
  *
  * Classic script, after lib/yaml-wrap.js. Exposes NT.monacoWrap.install.
  */
@@ -35,6 +35,7 @@
   /* ---------- 1. Hanging indent ---------- */
 
   const patchedFactories = new WeakSet();
+  const hangingIndents = new WeakMap();
 
   let measureContext = null;
 
@@ -46,9 +47,8 @@
   }
 
   // The editor font is proportional, so the value's start is measured in
-  // pixels (keys are bold in ui/monaco-theme.js). Two numbers come out of it:
-  // columns, the unit Monaco breaks lines in (half-width character widths),
-  // and spaces, what the continuation's indent is drawn with.
+  // pixels (keys are bold in ui/monaco-theme.js). Monaco still needs integral
+  // columns for wrapping and virtual spaces for its position mapping.
   function prefixIndent(line, fontInfo) {
     const prefix = root.NT.yamlWrap.valuePrefix(line);
     if (!prefix) return null;
@@ -58,7 +58,9 @@
       textWidth(prefix.sep, fontInfo);
     return {
       columns: Math.round(width / fontInfo.typicalHalfwidthCharacterWidth),
-      spaces: Math.round(width / fontInfo.spaceWidth),
+      spaces: Math.max(1, Math.round(width / fontInfo.spaceWidth)),
+      width,
+      prefixLength: prefix.lead.length + prefix.key.length + prefix.sep.length,
     };
   }
 
@@ -69,7 +71,8 @@
       if (!result || injected[i] || result.injectionOffsets) continue;
       if (!Array.isArray(result.breakOffsets) || result.breakOffsets.length < 2) continue;
       const indent = prefixIndent(texts[i], fontInfo);
-      if (!indent || wrappingColumn - indent.columns < MIN_WRAPPED_COLUMNS) continue;
+      if (!indent || result.breakOffsets[0] < indent.prefixLength ||
+          wrappingColumn - indent.columns < MIN_WRAPPED_COLUMNS) continue;
       requests.push({ index: i, ...indent });
     }
     return requests;
@@ -102,7 +105,7 @@
           }
           const restResults = rest.finalize();
 
-          requests.forEach(({ index, columns, spaces }, k) => {
+          requests.forEach(({ index, columns, spaces, width, prefixLength }, k) => {
             const result = results[index];
             const tail = restResults[k];
             const first = result.breakOffsets[0];
@@ -117,6 +120,7 @@
                 [firstColumn, result.breakOffsetsVisibleColumn.at(-1)],
                 spaces
               );
+              hangingIndents.set(results[index], { width, spaces, prefixLength });
               return;
             }
             if (tail.wrappedTextIndentLength !== columns) return;
@@ -130,6 +134,7 @@
               ],
               spaces
             );
+            hangingIndents.set(results[index], { width, spaces, prefixLength });
           });
         } catch (error) {
           report(error);
@@ -161,12 +166,77 @@
       patchFactory(lines._monospaceLineBreaksComputerFactory),
       patchFactory(lines._domLineBreaksComputerFactory),
     ].some(Boolean);
+    installIndentRendering(editor._modelData.view?._viewLines, lines);
     return changed;
+  }
+
+  const patchedViews = new WeakSet();
+
+  function installIndentRendering(viewLines, lines) {
+    if (typeof viewLines?.renderText === "function" && viewLines._visibleLines &&
+        !patchedViews.has(viewLines)) {
+      patchedViews.add(viewLines);
+      const renderText = viewLines.renderText;
+      viewLines.renderText = function (viewport) {
+        renderText.call(this, viewport);
+        try {
+          const updated = [];
+          const measured = new Set();
+          for (let row = viewport.startLineNumber; row <= viewport.endLineNumber; row++) {
+            const info = lines.getViewLineInfo(row);
+            if (!info.modelLineWrappedLineIdx) continue;
+            const projection = lines.modelLineProjections[info.modelLineNumber - 1];
+            const indent = hangingIndents.get(projection?.getProjectionData());
+            if (!indent) continue;
+            const span = this._visibleLines.getVisibleLine(row)?.getDomNode()
+              ?.firstElementChild?.firstElementChild;
+            if (!span || span.textContent !== "\u00a0".repeat(indent.spaces)) continue;
+            const firstRow = row - info.modelLineWrappedLineIdx;
+            if (firstRow >= viewport.startLineNumber && !measured.has(indent)) {
+              measured.add(indent);
+              const firstLine = this._visibleLines.getVisibleLine(firstRow)?.getDomNode();
+              const width = renderedPrefixWidth(firstLine?.firstElementChild, indent.prefixLength);
+              if (width > 0) indent.width = width;
+            }
+            const width = `${indent.width}px`;
+            if (span.style.width !== width) updated.push({ span, width });
+          }
+          // Keep Monaco's virtual space count for column mapping.
+          for (const { span, width } of updated) {
+            span.style.display = "inline-block";
+            span.style.width = width;
+          }
+        } catch (error) {
+          report(error);
+        }
+      };
+    }
+  }
+
+  function renderedPrefixWidth(line, length) {
+    if (!line) return 0;
+    let remaining = length;
+    for (const span of line.children) {
+      const text = span.firstChild;
+      if (text?.nodeType !== 3 || text !== span.lastChild) return 0;
+      // Selection whitespace is rendered as a marker followed by a ZWNJ.
+      const stride = text.data.endsWith("\u200c") && /^([·⸱]\u200c)+$/.test(text.data)
+        ? 2 : 1;
+      const count = text.length / stride;
+      if (remaining < count || (remaining === count && !span.nextElementSibling)) {
+        const range = line.ownerDocument.createRange();
+        range.setStart(text, remaining * stride);
+        range.collapse(true);
+        return range.getBoundingClientRect().left - line.getBoundingClientRect().left;
+      }
+      remaining -= count;
+    }
+    return 0;
   }
 
   /* ---------- 2. IME on a wrapped line ---------- */
 
-  function patchVisibleTextArea(handler, editor, monaco) {
+  function patchVisibleTextArea(handler, monaco) {
     const visible = handler?._visibleTextArea;
     const proto = visible && Object.getPrototypeOf(visible);
     if (!proto || proto.__ntWrapPatched || typeof proto.prepareRender !== "function") return false;
@@ -185,11 +255,15 @@
         // the text shown in it must start and end there too
         const row =
           viewModel.getPrimaryCursorState?.()?.viewState?.position?.lineNumber ?? end.lineNumber;
+        if (row < start.lineNumber || row > end.lineNumber) return;
         const Position = start.constructor;
         const rowStart =
           start.lineNumber < row ? new Position(row, viewModel.getLineMinColumn(row)) : start;
         const rowEnd =
           end.lineNumber > row ? new Position(row, viewModel.getLineMaxColumn(row)) : end;
+        const visibleStart = visibleRangeProvider.visibleRangeForPosition(rowStart);
+        const visibleEnd = visibleRangeProvider.visibleRangeForPosition(rowEnd);
+        if (!visibleStart || !visibleEnd) return;
         const modelStart = viewModel.coordinatesConverter.convertViewPositionToModelPosition(start);
         const modelRowStart = viewModel.coordinatesConverter.convertViewPositionToModelPosition(rowStart);
         const skipped = viewModel.model.getValueInRange({
@@ -198,12 +272,12 @@
           endLineNumber: modelRowStart.lineNumber,
           endColumn: modelRowStart.column,
         });
-        const fontInfo = editor.getOption(monaco.editor.EditorOption.fontInfo);
+        const fontInfo = this._context.configuration.options.get(monaco.editor.EditorOption.fontInfo);
         this.widthOfHiddenLineTextBefore = this.__ntHiddenWidth + textWidth(skipped, fontInfo);
         this.startPosition = rowStart;
         this.endPosition = rowEnd;
-        this.visibleTextareaStart = visibleRangeProvider.visibleRangeForPosition(rowStart);
-        this.visibleTextareaEnd = visibleRangeProvider.visibleRangeForPosition(rowEnd);
+        this.visibleTextareaStart = visibleStart;
+        this.visibleTextareaEnd = visibleEnd;
       } catch (error) {
         report(error);
       }
@@ -213,18 +287,42 @@
   }
 
   function installImeFix(editor, monaco) {
+    let composing = false;
+    let compositionNode = null;
+    const showCompositionInView = () => {
+      if (!composing || compositionNode) return;
+      const position = editor.getPosition();
+      const lines = editor._modelData?.viewModel?._lines;
+      if (!position || !lines) return;
+      const projection = lines.modelLineProjections?.[position.lineNumber - 1];
+      if (projection?.getViewLineCount() > 1) {
+        compositionNode = editor.getDomNode();
+        compositionNode?.classList.add("nt-wrapped-ime");
+      }
+    };
+    const finishComposition = () => {
+      composing = false;
+      compositionNode?.classList.remove("nt-wrapped-ime");
+      compositionNode = null;
+    };
     editor.onDidCompositionStart(() => {
+      composing = true;
+      showCompositionInView();
       try {
         const handler = editor._modelData?.view?._textAreaHandler;
-        // The first composition: patch, then lay this one out again
-        if (patchVisibleTextArea(handler, editor, monaco)) {
-          handler._visibleTextArea.prepareRender(handler._visibleRangeProvider);
+        const visible = handler?._visibleTextArea;
+        if (visible && patchVisibleTextArea(handler, monaco)) {
+          visible.prepareRender(handler._visibleRangeProvider);
           handler._render();
         }
       } catch (error) {
         report(error);
       }
     });
+    editor.onDidChangeModelContent(showCompositionInView);
+    editor.onDidCompositionEnd(finishComposition);
+    editor.onDidChangeModel(finishComposition);
+    editor.onDidBlurEditorText(finishComposition);
   }
 
   /**
@@ -233,17 +331,13 @@
    */
   function install(editor, monaco) {
     installImeFix(editor, monaco);
-    let done = false;
     const relayout = () => {
-      if (done) return;
       try {
         if (!editor.getModel() || !installHangingIndent(editor)) return;
-        done = true;
         const indent = editor.getRawOptions().wrappingIndent;
         editor.updateOptions({ wrappingIndent: indent === "same" ? "none" : "same" });
         editor.updateOptions({ wrappingIndent: indent });
       } catch (error) {
-        done = true;
         report(error);
       }
     };
