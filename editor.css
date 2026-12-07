@@ -1193,7 +1193,6 @@ button {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  padding-inline: var(--space-2);
   border-bottom: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
 }
 
@@ -1202,6 +1201,7 @@ button {
   flex: 0 1 auto;
   align-items: stretch;
   min-width: 0;
+  padding-inline: var(--space-2);
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
