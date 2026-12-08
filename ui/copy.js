@@ -18,7 +18,7 @@
   }
 
   function searchEmptyMessage(query) {
-    return `『${String(query).trim()}』という名前のドキュメントはありません`;
+    return `「${String(query).trim()}」に一致するドキュメントやタブはありません。`;
   }
 
   // ui/keys.js（OS ごとのキー表記）。Node のテストでは require で読む

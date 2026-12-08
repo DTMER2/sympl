@@ -20,6 +20,12 @@
         <path d="M14 3v5h5"/>
         <path d="M9 13h6M9 17h6"/>
       </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>
+      </symbol>
+      <symbol id="i-disclosure" viewBox="0 0 24 24">
+        <path d="m10 7 5 5-5 5"/>
+      </symbol>
       <symbol id="i-add" viewBox="0 0 24 24">
         <path d="M12 5v14M5 12h14"/>
       </symbol>
@@ -107,9 +113,6 @@
         <button type="button" class="icon-btn open-in-tab" id="open-in-tab" aria-label="タブで開く" title="タブで開く" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-open-tab"/></svg>
         </button>
-        <button type="button" class="icon-btn drawer-close" id="drawer-close" aria-label="ドキュメント一覧を閉じる">
-          <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
-        </button>
       </div>
 
       <div class="rail-tools">
@@ -118,8 +121,8 @@
           <input
             type="search"
             id="doc-search"
-            placeholder="名前で検索"
-            aria-label="ドキュメント名で検索"
+            placeholder="ドキュメント・タブを検索"
+            aria-label="ドキュメント名とタブ名で検索"
             autocomplete="off"
             spellcheck="false"
           >
@@ -331,7 +334,7 @@
       </div>
       <div class="dialog-actions">
         <button type="button" class="text-btn" data-close>キャンセル</button>
-        <button type="submit" class="filled-btn" value="ok">保存</button>
+        <button type="submit" class="filled-btn" id="rename-submit" value="ok">保存</button>
       </div>
     </form>
   </dialog>
@@ -436,33 +439,42 @@
         <h3 class="settings-heading">入力</h3>
         <label class="settings-toggle">
           <span class="settings-toggle-copy">
-            <span class="settings-toggle-label" id="setting-colon-label">コロンを「: 」に変換</span>
-            <span class="settings-toggle-note" id="setting-colon-note">行の最初のコロンで、キーの直後にあるものだけを「: 」に直します。コメントや、数字だけのキー（12:30 など）は対象外です。</span>
+            <span class="settings-toggle-label" id="setting-enter-key-label">確定後の Enter で「: 」を追加</span>
+            <span class="settings-toggle-note" id="setting-enter-key-note">空行や空のリスト項目で日本語のキーを Enter で確定した直後に使えます。改行したいときは先に Esc を押します。</span>
+          </span>
+          <input type="checkbox" class="settings-switch" id="setting-enter-key" role="switch" aria-labelledby="setting-enter-key-label" aria-describedby="setting-enter-key-note">
+        </label>
+        <div class="settings-field-row">
+          <label for="setting-enter-key-seconds">受付時間（秒）</label>
+          <input type="number" class="settings-number" id="setting-enter-key-seconds" min="0.1" step="any" inputmode="decimal" required>
+        </div>
+        <label class="settings-toggle">
+          <span class="settings-toggle-copy">
+            <span class="settings-toggle-label" id="setting-colon-label">全角コロンを自動変換</span>
+            <span class="settings-toggle-note" id="setting-colon-note">キーの直後の「：」を半角コロン＋空白に変換します。時刻（12：30 など）やコメントはそのままです。</span>
           </span>
           <input type="checkbox" class="settings-switch" id="setting-colon-assist" role="switch" aria-labelledby="setting-colon-label" aria-describedby="setting-colon-note">
         </label>
         <label class="settings-toggle" id="colon-half-width-row">
           <span class="settings-toggle-copy">
-            <span class="settings-toggle-label" id="setting-colon-half-width-label">半角の「:」も変換する</span>
-            <span class="settings-toggle-note" id="setting-colon-half-width-note">オンにすると、半角の「:」も同じルールで「: 」に直します。既定はオフで、全角の「：」だけを変換します。</span>
+            <span class="settings-toggle-label" id="setting-colon-half-width-label">半角コロンにも空白を追加</span>
           </span>
-          <input type="checkbox" class="settings-switch" id="setting-colon-half-width" role="switch" aria-labelledby="setting-colon-half-width-label" aria-describedby="setting-colon-half-width-note">
+          <input type="checkbox" class="settings-switch" id="setting-colon-half-width" role="switch" aria-labelledby="setting-colon-half-width-label">
         </label>
       </section>
 
       <section class="settings-section">
         <h3 class="settings-heading">配色</h3>
-        <div class="settings-color-row">
+        <div class="settings-field-row">
           <label for="setting-background">背景色</label>
           <input type="color" class="settings-color" id="setting-background">
-          <button type="button" class="text-btn settings-reset" id="reset-background" aria-label="背景色を既定に戻す">既定</button>
+          <button type="button" class="text-btn settings-reset" id="reset-background" aria-label="背景色を既定に戻す">既定に戻す</button>
         </div>
-        <div class="settings-color-row">
+        <div class="settings-field-row">
           <label for="setting-text">文字色</label>
           <input type="color" class="settings-color" id="setting-text">
-          <button type="button" class="text-btn settings-reset" id="reset-text" aria-label="文字色を既定に戻す">既定</button>
+          <button type="button" class="text-btn settings-reset" id="reset-text" aria-label="文字色を既定に戻す">既定に戻す</button>
         </div>
-        <p class="dialog-note">「既定」に戻すと、ライト／ダークのテーマ色に戻ります。キーやコメントの色も、選んだ文字色に合わせて調整します。</p>
       </section>
 
       <section class="settings-section">
@@ -470,7 +482,7 @@
         <label class="settings-toggle">
           <span class="settings-toggle-copy">
             <span class="settings-toggle-label" id="setting-file-extension-label">ノートを .md で保存</span>
-            <span class="settings-toggle-note" id="setting-file-extension-note">同じフォルダを使う端末では、同期ホストと MCP サーバーを更新してから有効にしてください。</span>
+            <span class="settings-toggle-note" id="setting-file-extension-note">有効にする前に、同じ同期フォルダを使う端末の同期ホストと MCP サーバーを更新してください。</span>
             <span class="settings-toggle-note" id="setting-file-extension-status" role="status"></span>
           </span>
           <input type="checkbox" class="settings-switch" id="setting-file-extension" role="switch" aria-labelledby="setting-file-extension-label" aria-describedby="setting-file-extension-note setting-file-extension-status" disabled>

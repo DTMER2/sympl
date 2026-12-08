@@ -17,7 +17,7 @@ test("exportFilename falls back when titles are empty or missing", () => {
 });
 
 test("searchEmptyMessage quotes the query", () => {
-  assert.equal(copy.searchEmptyMessage("  会議 "), "『会議』という名前のドキュメントはありません");
+  assert.equal(copy.searchEmptyMessage("  会議 "), "「会議」に一致するドキュメントやタブはありません。");
 });
 
 test("shortcutNote names the assigned keys", () => {

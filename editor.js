@@ -17,7 +17,7 @@
   const TAB_SEARCH_PAGE_SIZE = 30;
   const TAB_SEARCH_DECORATION_LIMIT = 2000;
   // 編集が止まってから保存するまでの時間。Vault 同期と打鍵がぶつからないよう長めにとる
-  const SAVE_DELAY = 10000;
+  const SAVE_DELAY = 3000;
   const VALIDATION_DELAY = 320;
   const LOCATION_SUBMIT_LABEL = "この保存先を使う";
   const notesStore = NT.notesStore;
@@ -52,7 +52,6 @@
     noDocText: $("no-doc-text"),
     emptyNewDocLabel: $("empty-new-doc-label"),
     toggleRail: $("toggle-rail"),
-    drawerClose: $("drawer-close"),
     drawerScrim: $("drawer-scrim"),
     workspace: $("workspace"),
     docTitle: $("doc-title"),
@@ -95,12 +94,16 @@
     confirmDialog: $("confirm-dialog"),
     confirmText: $("confirm-text"),
     renameDialog: $("rename-dialog"),
+    renameForm: $("rename-form"),
+    renameSubmit: $("rename-submit"),
     renameTitle: $("rename-title"),
     renameLabel: $("rename-label"),
     renameInput: $("rename-input"),
     helpDialog: $("help-dialog"),
     locationDialog: $("location-dialog"),
     settingsDialog: $("settings-dialog"),
+    settingEnterKey: $("setting-enter-key"),
+    settingEnterKeySeconds: $("setting-enter-key-seconds"),
     settingColonAssist: $("setting-colon-assist"),
     settingColonHalfWidth: $("setting-colon-half-width"),
     settingColonHalfWidthRow: $("colon-half-width-row"),
@@ -195,6 +198,8 @@
   let vaultHashes = {};
   let vaultDocIds = [];
   let vaultImported = false;
+  // インデックスにはあるがファイルが見つからず、控えから戻したタブ（ホストが返す）
+  let vaultRecoveredTabs = [];
   // 起動時にフォルダへつながったか（つながらなくても、使ったことがあれば控えを開く）
   let vaultReachableAtStart = false;
   // フォルダに書けなかった変更が、ブラウザの控えにだけある（lib/vault-sync.js）
@@ -206,7 +211,8 @@
   let remotePending = false;
   let vaultLoadInProgress = false;
   let vaultReloadTimer = null;
-  let vaultWatchSuppressedUntil = 0;
+  let vaultLocationChanging = false;
+  let vaultLocationRevision = 0;
   let pendingLocationConfirm = null;
 
   try {
@@ -221,6 +227,8 @@
 
   // 空文字はテーマの既定色（ライト／ダーク）に従う
   const DEFAULT_SETTINGS = Object.freeze({
+    enterKey: true,
+    enterKeySeconds: 2,
     colonAssist: true,
     colonHalfWidth: false,
     backgroundColor: "",
@@ -284,6 +292,10 @@
       if (!raw) return;
       const stored = JSON.parse(raw);
       if (!stored || typeof stored !== "object") return;
+      settings.enterKey = stored.enterKey !== false;
+      if (validEnterKeySeconds(stored.enterKeySeconds)) {
+        settings.enterKeySeconds = stored.enterKeySeconds;
+      }
       settings.colonAssist = stored.colonAssist !== false;
       settings.colonHalfWidth = stored.colonHalfWidth === true;
       settings.backgroundColor = hexColor(stored.backgroundColor);
@@ -300,6 +312,11 @@
     } catch (error) {
       NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
     }
+  }
+
+  function validEnterKeySeconds(seconds) {
+    return typeof seconds === "number" && seconds >= Number(els.settingEnterKeySeconds.min) &&
+      Number.isFinite(seconds * 1000);
   }
 
   // CSS 側のエディタ配色（.editor-sheet）と Monaco のテーマへ反映する。
@@ -627,6 +644,9 @@
           docIds: loaded?.baseDocIds || [],
           root: hello.root || "",
         };
+        vaultRecoveredTabs = Array.isArray(loaded?.recovered)
+          ? loaded.recovered.filter((id) => typeof id === "string")
+          : [];
       } else if (record) {
         // 使っていたフォルダにつながらない。控えを開いて、再試行を続ける
         NT.reportError(hello?.error, { boundary: "editor.vault", level: "warn" });
@@ -640,6 +660,8 @@
 
     const plan = NT.vaultSync.planStartup({ vault, mirror, record });
     if (plan.use === "browser") return mirror;
+    // 控えを開く・取り込むときは、フォルダから戻した内容は使わない
+    if (plan.use !== "vault") vaultRecoveredTabs = [];
     // 控えを読めなかったのにフォルダもない: 空の控えで上書きしないよう、保存を止めたままにする
     if (!vault && loadError !== null) return mirror;
 
@@ -678,6 +700,15 @@
     vaultHashes = plan.hashes;
     vaultDocIds = plan.docIds;
     return plan.use === "vault" ? vault.state : mirror;
+  }
+
+  function showRecoveredTabs(count) {
+    showSnackbar(
+      `フォルダで見つからなかった${count}件のタブの内容を、控えから復元しました。`,
+      "",
+      null,
+      12000
+    );
   }
 
   // stateName: local（ブラウザの中）/ vault（PC のフォルダ）/ error（フォルダに接続できない）
@@ -871,7 +902,8 @@
     const locationKey = JSON.stringify(payload);
     const confirming = pendingLocationConfirm === locationKey;
     // 切り替え中に旧 Vault の変更通知で読み込み直さない
-    vaultWatchSuppressedUntil = Date.now() + 3000;
+    vaultLocationChanging = true;
+    vaultLocationRevision += 1;
     clearTimeout(vaultReloadTimer);
     vaultReloadTimer = null;
     els.locationSubmit.disabled = true;
@@ -917,13 +949,18 @@
       showLocationError(error);
     } finally {
       els.locationSubmit.disabled = false;
+      vaultLocationChanging = false;
+      handleVaultChanged();
     }
   }
 
   /* 読み込んだ状態を画面へ反映する。保存先の切り替えと外部変更の
    * 再読み込みで同じ処理を使う。 */
-  function adoptVaultState(next, hashes, docIds) {
+  function adoptVaultState(next, hashes, docIds, { preserveTabs = false } = {}) {
     const previousDocId = state.activeDocumentId;
+    const previousTabs = preserveTabs
+      ? new Map(state.documents.map((doc) => [doc.id, doc.activeTabId]))
+      : null;
     const nextTabIds = new Set(
       next.documents.flatMap((doc) => doc.tabs.map((tab) => tab.id))
     );
@@ -935,6 +972,10 @@
     }
 
     for (const doc of next.documents) {
+      const previousTab = previousTabs?.get(doc.id);
+      if (previousTab && doc.tabs.some((tab) => tab.id === previousTab)) {
+        doc.activeTabId = previousTab;
+      }
       for (const tab of doc.tabs) {
         replaceModelValue(models.get(tab.id), tab.content);
       }
@@ -949,7 +990,7 @@
     } else if (
       !state.documents.some((doc) => doc.id === state.activeDocumentId)
     ) {
-      state.activeDocumentId = sortedDocuments()[0]?.id ?? null;
+      state.activeDocumentId = state.documents[0]?.id ?? null;
     }
 
     const activeDoc = getActiveDoc();
@@ -957,7 +998,6 @@
 
     revision += 1;
     savedRevision = revision;
-    remotePending = false;
     vaultDirty = false;
     renderRail();
     renderWorkspace();
@@ -1016,7 +1056,7 @@
       );
       if (docIndex >= 0) state.documents.splice(docIndex, 1);
       if (state.activeDocumentId === doc.id) {
-        state.activeDocumentId = sortedDocuments()[0]?.id ?? null;
+        state.activeDocumentId = state.documents[0]?.id ?? null;
       }
     } else if (doc.activeTabId === tabId) {
       doc.activeTabId =
@@ -1036,12 +1076,12 @@
       delete vaultHashes[tab.id];
     }
     if (state.activeDocumentId === docId) {
-      state.activeDocumentId = sortedDocuments()[0]?.id ?? null;
+      state.activeDocumentId = state.documents[0]?.id ?? null;
     }
     return true;
   }
 
-  function applyVaultSaveResult(result) {
+  function applyVaultSaveResult(result, submittedTabs, submittedHashes) {
     if (!result || typeof result !== "object") return false;
 
     const updated = Array.isArray(result.updated) ? result.updated : [];
@@ -1051,10 +1091,17 @@
       ? result.removedDocuments
       : [];
     let changed = false;
+    let madeConflictCopy = false;
 
     for (const entry of updated) {
       const found = findTabById(entry.tabId);
       if (!found) continue;
+      if (found.tab.content !== submittedTabs.get(entry.tabId)?.content) {
+        const previousHash = submittedHashes[entry.tabId];
+        if (previousHash) vaultHashes[entry.tabId] = previousHash;
+        else delete vaultHashes[entry.tabId];
+        continue;
+      }
       if (found.tab.content !== entry.content) {
         setTabContentFromVault(found.tab, entry.content ?? "", entry.hash);
         changed = true;
@@ -1071,13 +1118,7 @@
       const index = doc.tabs.findIndex((candidate) => candidate.id === tab.id);
       if (index < 0) continue;
 
-      const copy = {
-        id: createId("tab"),
-        title: `${tab.title}（競合コピー）`,
-        content: tab.content,
-        createdAt: now(),
-        updatedAt: now(),
-      };
+      const copy = makeConflictCopy(tab);
 
       if (entry.deleted) {
         disposeTabModel(tab.id);
@@ -1090,13 +1131,31 @@
       }
 
       doc.updatedAt = now();
+      madeConflictCopy = true;
       changed = true;
     }
 
     for (const tabId of removed) {
-      if (removeTabFromState(tabId)) changed = true;
+      const found = findTabById(tabId);
+      const submitted = submittedTabs.get(tabId);
+      if (!found || !submitted) continue;
+      const { doc, tab } = found;
+      if (tab.content === submitted.content && tab.title === submitted.title) {
+        changed = removeTabFromState(tabId) || changed;
+        continue;
+      }
+      const copy = makeConflictCopy(tab);
+      disposeTabModel(tab.id);
+      delete vaultHashes[tab.id];
+      doc.tabs[doc.tabs.indexOf(tab)] = copy;
+      if (doc.activeTabId === tab.id) doc.activeTabId = copy.id;
+      doc.updatedAt = now();
+      madeConflictCopy = true;
+      changed = true;
     }
     for (const docId of removedDocuments) {
+      const doc = state.documents.find((candidate) => candidate.id === docId);
+      if (doc?.tabs.some((tab) => !submittedTabs.has(tab.id))) continue;
       if (removeDocumentFromState(docId)) changed = true;
     }
 
@@ -1105,7 +1164,7 @@
       renderRail();
       renderWorkspace();
       applyView();
-      if (conflicts.length > 0) {
+      if (madeConflictCopy) {
         showSnackbar(
           "フォルダの内容と食い違いました。この画面の内容を「競合コピー」として残しました。",
           "",
@@ -1118,41 +1177,54 @@
     return changed;
   }
 
+  function makeConflictCopy(tab) {
+    const timestamp = now();
+    return { ...tab, id: createId("tab"), title: `${tab.title}（競合コピー）`,
+      createdAt: timestamp, updatedAt: timestamp };
+  }
+
   async function reloadFromVault() {
-    if (!vaultMode || vaultLoadInProgress || readOnlyMode) return;
+    if (!vaultMode || vaultLoadInProgress || readOnlyMode || vaultLocationChanging ||
+        vaultDirty || saveInFlight || revision !== savedRevision) return;
 
     vaultLoadInProgress = true;
+    remotePending = false;
     const startRevision = revision;
+    const locationRevision = vaultLocationRevision;
     try {
       const loaded = await vaultClient.load();
+      if (locationRevision !== vaultLocationRevision || readOnlyMode) return;
       // 読み込みを待つ間に打たれた文字があれば、古い内容で上書きしない。
       // 次の保存で Vault 側と突き合わせてから、もう一度読み込む
-      if (revision !== startRevision || revision !== savedRevision || saveInFlight) {
+      if (revision !== startRevision || revision !== savedRevision || saveInFlight || vaultDirty) {
         remotePending = true;
         if (!saveTimer && !saveInFlight) scheduleSave();
         return;
       }
       const next = normalizeState(loaded?.state);
       vaultRoot = loaded?.root || vaultRoot;
-      adoptVaultState(next, loaded?.hashes || {}, loaded?.baseDocIds || []);
+      adoptVaultState(next, loaded?.hashes || {}, loaded?.baseDocIds || [], { preserveTabs: true });
       updateVaultStatus("vault");
+      const recovered = Array.isArray(loaded?.recovered) ? loaded.recovered : [];
+      if (recovered.length > 0) {
+        showRecoveredTabs(recovered.length);
+        scheduleSave();
+      }
     } catch (error) {
+      if (locationRevision !== vaultLocationRevision || readOnlyMode) return;
       NT.reportError(error, { boundary: "editor.vault", level: "warn" });
       updateVaultStatus("error");
     } finally {
       vaultLoadInProgress = false;
+      if (remotePending) handleVaultChanged();
     }
   }
 
   function handleVaultChanged() {
-    if (!vaultMode || readOnlyMode) return;
-    if (Date.now() < vaultWatchSuppressedUntil) return;
-
-    if (saveInFlight || revision !== savedRevision) {
-      // 保存のあとで読み込み直す。ぶつかったときだけ「競合コピー」で知らせる
-      remotePending = true;
-      return;
-    }
+    if (readOnlyMode) return;
+    remotePending = true;
+    if (!vaultMode || !stateLoaded || vaultLocationChanging || vaultLoadInProgress || vaultDirty ||
+        saveInFlight || revision !== savedRevision) return;
 
     clearTimeout(vaultReloadTimer);
     vaultReloadTimer = setTimeout(() => {
@@ -1181,10 +1253,6 @@
       doc.activeTabId = doc.tabs[0].id;
     }
     return getActiveTab(doc);
-  }
-
-  function sortedDocuments() {
-    return [...state.documents].sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   function findTabById(tabId) {
@@ -2227,10 +2295,15 @@
         setSaveStatus("saving");
 
         if (vaultMode) {
+          const submittedTabs = new Map(state.documents.flatMap((doc) =>
+            doc.tabs.map((tab) => [tab.id, { content: tab.content, title: tab.title }])
+          ));
+          const submittedDocIds = state.documents.map((doc) => doc.id);
+          const submittedHashes = { ...vaultHashes };
           // postMessage は呼び出した時点で直列化するので、state を直接渡せる
           const result = await vaultClient.save(
             state,
-            { ...vaultHashes },
+            submittedHashes,
             [...vaultDocIds]
           );
           // エディタが知らないタブ（AI が追加したもの）の hash は base に
@@ -2240,10 +2313,11 @@
           );
           vaultHashes = {};
           for (const [tabId, hash] of Object.entries(result?.hashes || {})) {
-            if (knownTabIds.has(tabId)) vaultHashes[tabId] = hash;
+            if (submittedTabs.has(tabId) && knownTabIds.has(tabId)) vaultHashes[tabId] = hash;
+            else if (!submittedTabs.has(tabId)) remotePending = true;
           }
-          applyVaultSaveResult(result);
-          vaultDocIds = state.documents.map((doc) => doc.id);
+          applyVaultSaveResult(result, submittedTabs, submittedHashes);
+          vaultDocIds = submittedDocIds;
           vaultDirty = false;
           vaultRetryAttempt = 0;
           clearTimeout(vaultRetryTimer);
@@ -2266,10 +2340,6 @@
         }
       } while (saveRequested || revision !== savedRevision);
 
-      if (remotePending && revision === savedRevision) {
-        remotePending = false;
-        runInBackground(reloadFromVault(), "editor.vault");
-      }
     } catch (error) {
       saveRetryPaused = true;
       if (vaultClient?.isSuperseded?.(error)) {
@@ -2314,6 +2384,7 @@
       if (revision !== savedRevision && !saveBlocked && !saveRetryPaused) {
         scheduleSave();
       }
+      if (remotePending) handleVaultChanged();
     }
   }
 
@@ -2331,34 +2402,135 @@
 
   /* ---------- Rail ---------- */
 
-  function filteredDocuments() {
-    const query = els.docSearch.value.trim().toLowerCase();
-    const documents = sortedDocuments();
-    if (!query) return documents;
+  const railExpansion = new Map();
+  // レールでのタブ複数選択。タブ ID を持ち、描画し直しても選択を保つ
+  const railTabSelection = new Set();
+  let railSelectionAnchor = null;
+  let railDrag = null;
+  let railPointer = null;
+  let suppressRailClick = false;
+  let railGhostReturn = null;
+  let railScrollFrame = 0;
+  const railRowAnimations = new WeakMap();
 
-    // ドキュメント名だけで絞り込む。本文の中は、エディタの検索（Mod+F）で探す
-    return documents.filter((doc) => doc.title.toLowerCase().includes(query));
+  function animateRailRows(update, kind = "tab") {
+    const style = getComputedStyle(els.docList);
+    const duration = parseFloat(style.getPropertyValue("--md-sys-motion-duration-short4"));
+    const easing = style.getPropertyValue("--md-sys-motion-easing-emphasized-decelerate").trim();
+    if (!(duration > 0)) {
+      update();
+      return;
+    }
+
+    const visibleRows = () => kind === "document"
+      ? [...els.docList.querySelectorAll(".doc-item")]
+      : [...els.docList.querySelectorAll(".doc-tab-item:not(.dragging)")]
+        .filter((row) => !row.closest(".doc-branch").inert);
+    const rowId = (row) => row.dataset.tabId ?? row.dataset.railDocId;
+    const previous = visibleRows();
+    const tops = new Map(previous.map((row) => [rowId(row), row.getBoundingClientRect().top]));
+    if (railDrag?.gap?.isConnected) {
+      const { top } = railDrag.gap.getBoundingClientRect();
+      const gapSize = parseFloat(getComputedStyle(railDrag.gap.parentElement).rowGap);
+      let itemTop = top;
+      for (const item of railDrag.items) {
+        tops.set(item.dataset.tabId, itemTop);
+        itemTop += item.offsetHeight + gapSize;
+      }
+    }
+    for (const row of previous) railRowAnimations.get(row)?.cancel();
+
+    update();
+
+    const offsets = visibleRows().map((row) => [
+      row,
+      tops.get(rowId(row)) - row.getBoundingClientRect().top,
+    ]);
+    for (const [row, offset] of offsets) {
+      if (Math.abs(offset) < 1 || !Number.isFinite(offset)) continue;
+      const animation = row.animate(
+        [{ translate: `0 ${offset}px` }, { translate: "0 0" }],
+        { duration, easing }
+      );
+      railRowAnimations.set(row, animation);
+    }
+  }
+
+  function railSearchText(text) {
+    return text.normalize("NFKC").trim().toLowerCase();
+  }
+
+  function railSearchResult(doc, query) {
+    const titleMatches = railSearchText(doc.title).includes(query);
+    const matchingTabs = query
+      ? doc.tabs.filter((tab) => railSearchText(tab.title).includes(query))
+      : [];
+    return {
+      visible: titleMatches || matchingTabs.length > 0,
+      showMatches: matchingTabs.length > 0,
+      tabs: matchingTabs.length ? matchingTabs : doc.tabs,
+    };
   }
 
   // 描画は領域ごとに閉じ込める。失敗した領域だけがフォールバックになる
   function renderRail() {
+    endRailDrag();
     return NT.ui.boundary("editor.rail", els.docList, renderRailContent, {
       onRetry: renderRail,
     });
   }
 
   function renderRailContent() {
-    const documents = filteredDocuments();
+    pruneRailTabSelection();
+    const query = railSearchText(els.docSearch.value);
     const fragment = document.createDocumentFragment();
+    const focused = railFocusWithin(els.docList);
 
-    for (const doc of documents) {
+    for (const doc of state.documents) {
+      const result = railSearchResult(doc, query);
+      if (!result.visible) continue;
       const item = document.createElement("li");
       item.className = "doc-item";
+      item.dataset.railDocId = doc.id;
+
+      const heading = document.createElement("div");
+      heading.className = "doc-item-heading";
+
+      const disclosure = document.createElement("button");
+      disclosure.type = "button";
+      disclosure.className = "icon-btn doc-disclosure";
+      disclosure.dataset.railFocus = `disclosure-${doc.id}`;
+      disclosure.setAttribute("aria-label", `${doc.title}のタブ`);
+      disclosure.append(icon("disclosure"));
+
+      const children = document.createElement("ul");
+      children.className = "doc-children";
+      children.id = `rail-tabs-${doc.id}`;
+      const branch = document.createElement("div");
+      branch.className = "doc-branch";
+      branch.append(children);
+      disclosure.setAttribute("aria-controls", children.id);
+      const setExpanded = (expanded) => {
+        if (!expanded && branch.contains(document.activeElement)) {
+          disclosure.focus({ preventScroll: true });
+        }
+        disclosure.setAttribute("aria-expanded", String(expanded));
+        branch.inert = !expanded;
+        if (expanded) renderRailTabs(doc, children);
+      };
+      setExpanded(result.showMatches || (railExpansion.get(doc.id) ?? (doc.id === state.activeDocumentId)));
+      disclosure.addEventListener("click", () => {
+        const expanded = branch.inert;
+        if (!expanded) clearRailTabSelectionForDoc(doc);
+        if (!query) railExpansion.set(doc.id, expanded);
+        setExpanded(expanded);
+      });
 
       const button = document.createElement("button");
       button.type = "button";
       button.className = "doc-row";
       button.dataset.docId = doc.id;
+      button.dataset.railFocus = `doc-${doc.id}`;
 
       if (doc.id === state.activeDocumentId) {
         button.setAttribute("aria-current", "true");
@@ -2366,30 +2538,27 @@
 
       const iconWrap = document.createElement("span");
       iconWrap.className = "doc-row-icon";
-      iconWrap.append(icon("note"));
-
-      const copy = document.createElement("span");
-      copy.className = "doc-copy";
+      iconWrap.append(icon("folder"));
 
       const name = document.createElement("span");
       name.className = "doc-name";
-      name.textContent = doc.title;
+      const count = document.createElement("span");
+      count.className = "doc-count";
+      count.setAttribute("aria-hidden", "true");
 
-      const meta = document.createElement("span");
-      meta.className = "doc-meta";
-      meta.textContent = `${doc.tabs.length} タブ ・ ${relativeTime(
-        doc.updatedAt
-      )}`;
-
-      copy.append(name, meta);
-      button.append(iconWrap, copy);
-      button.addEventListener("click", () => openDocument(doc.id));
+      button.append(iconWrap, name, count);
+      button.addEventListener("click", (event) => {
+        if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
+          clearRailTabSelection();
+        }
+        openDocument(doc.id);
+      });
 
       const menuButton = document.createElement("button");
       menuButton.type = "button";
       menuButton.className = "icon-btn doc-row-menu";
       menuButton.dataset.menuDocId = doc.id;
-      menuButton.setAttribute("aria-label", `${doc.title}の操作`);
+      menuButton.dataset.railFocus = `menu-${doc.id}`;
       menuButton.setAttribute("aria-haspopup", "menu");
       menuButton.setAttribute("aria-expanded", "false");
       menuButton.title = "ドキュメントの操作";
@@ -2399,13 +2568,17 @@
         openDocumentMenu(doc.id, menuButton);
       });
 
-      item.append(button, menuButton);
+      heading.append(disclosure, button, menuButton);
+      item.append(heading, branch);
+      updateDocRow(doc, button);
       fragment.append(item);
     }
 
+    const empty = !fragment.firstChild;
     els.docList.replaceChildren(fragment);
+    restoreRailFocus(els.docList, focused);
 
-    if (documents.length === 0) {
+    if (empty) {
       els.railEmpty.hidden = false;
       els.railEmpty.textContent =
         loadError !== null
@@ -2418,27 +2591,555 @@
     }
   }
 
-  function updateDocRow(doc) {
-    if (!doc) return;
-    const row = els.docList.querySelector(`[data-doc-id="${doc.id}"]`);
-    if (!row) return;
+  function railFocusWithin(list) {
+    const focused = document.activeElement;
+    return list.contains(focused) ? focused.dataset.railFocus : null;
+  }
 
-    const name = row.querySelector(".doc-name");
-    const meta = row.querySelector(".doc-meta");
-    if (name) name.textContent = doc.title;
-    if (meta) {
-      meta.textContent = `${doc.tabs.length} タブ ・ ${relativeTime(
-        doc.updatedAt
-      )}`;
+  function restoreRailFocus(list, key) {
+    if (!key) return;
+    list.querySelector(`[data-rail-focus="${CSS.escape(key)}"]`)
+      ?.focus({ preventScroll: true });
+  }
+
+  function renderRailTabs(doc, list) {
+    endRailDrag();
+    pruneRailTabSelection();
+    const focused = railFocusWithin(list);
+    const fragment = document.createDocumentFragment();
+    const { tabs } = railSearchResult(doc, railSearchText(els.docSearch.value));
+    for (const tab of tabs) {
+      const item = document.createElement("li");
+      item.className = "doc-tab-item";
+      item.dataset.tabId = tab.id;
+      item.dataset.selected = String(railTabSelection.has(tab.id));
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "doc-row doc-tab-row";
+      button.dataset.tabId = tab.id;
+      button.dataset.railFocus = `rail-tab-${doc.id}-${tab.id}`;
+      button.setAttribute("aria-pressed", String(railTabSelection.has(tab.id)));
+      if (state.activeDocumentId === doc.id && doc.activeTabId === tab.id) {
+        button.setAttribute("aria-current", "page");
+      }
+      button.title = tab.title;
+      const name = document.createElement("span");
+      name.className = "doc-name";
+      name.textContent = tab.title;
+      button.append(icon("note"), name);
+      button.addEventListener("click", (event) => {
+        if (event.shiftKey) {
+          selectRailTabRange(tab.id, { additive: event.metaKey || event.ctrlKey });
+          return;
+        }
+        if (event.metaKey || event.ctrlKey) {
+          toggleRailTabSelection(tab.id);
+          return;
+        }
+        clearRailTabSelection();
+        openDocument(doc.id, tab.id);
+      });
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== " ") return;
+        event.preventDefault();
+        if (event.shiftKey) selectRailTabRange(tab.id, { additive: true });
+        else toggleRailTabSelection(tab.id);
+      });
+
+      // タブ行の右端にも ⋮ を置く。ドキュメント行と同じ位置でメニューを開く
+      const menuButton = document.createElement("button");
+      menuButton.type = "button";
+      menuButton.className = "icon-btn doc-tab-menu";
+      menuButton.dataset.railFocus = `rail-tab-menu-${doc.id}-${tab.id}`;
+      menuButton.setAttribute("aria-haspopup", "menu");
+      menuButton.setAttribute("aria-expanded", "false");
+      menuButton.setAttribute("aria-label", `${tab.title}の操作`);
+      menuButton.title = "タブの操作";
+      menuButton.append(icon("more"));
+      menuButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openTabMenu(tab.id, menuButton);
+      });
+
+      item.append(button, menuButton);
+      fragment.append(item);
+    }
+    list.replaceChildren(fragment);
+    restoreRailFocus(list, focused);
+  }
+
+  function railTabRows() {
+    return [...els.docList.querySelectorAll(".doc-tab-row[data-tab-id]")];
+  }
+
+  // 消えたタブ（削除・別ウィンドウの変更）を選択から外す
+  function pruneRailTabSelection() {
+    const alive = new Set(
+      state.documents.flatMap((doc) => doc.tabs.map((tab) => tab.id))
+    );
+    for (const tabId of [...railTabSelection]) {
+      if (!alive.has(tabId)) railTabSelection.delete(tabId);
+    }
+    if (railSelectionAnchor && !alive.has(railSelectionAnchor)) {
+      railSelectionAnchor = null;
     }
   }
 
-  function setActiveRow(docId) {
-    for (const row of els.docList.querySelectorAll(".doc-row")) {
-      const active = row.dataset.docId === docId;
-      if (active) row.setAttribute("aria-current", "true");
-      else row.removeAttribute("aria-current");
+  function applyRailTabSelection() {
+    for (const item of els.docList.querySelectorAll(".doc-tab-item[data-tab-id]")) {
+      const selected = railTabSelection.has(item.dataset.tabId);
+      item.dataset.selected = String(selected);
+      item.querySelector(".doc-tab-row")
+        ?.setAttribute("aria-pressed", String(selected));
     }
+  }
+
+  function clearRailTabSelection() {
+    if (railTabSelection.size === 0) return;
+    railTabSelection.clear();
+    railSelectionAnchor = null;
+    applyRailTabSelection();
+  }
+
+  function clearRailTabSelectionForDoc(doc) {
+    const ids = new Set(doc.tabs.map((tab) => tab.id));
+    let changed = false;
+    for (const tabId of [...railTabSelection]) {
+      if (!ids.has(tabId)) continue;
+      railTabSelection.delete(tabId);
+      changed = true;
+    }
+    if (changed) {
+      if (railSelectionAnchor && ids.has(railSelectionAnchor)) {
+        railSelectionAnchor = null;
+      }
+      applyRailTabSelection();
+    }
+  }
+
+  function toggleRailTabSelection(tabId) {
+    if (railTabSelection.has(tabId)) railTabSelection.delete(tabId);
+    else railTabSelection.add(tabId);
+    railSelectionAnchor = tabId;
+    applyRailTabSelection();
+  }
+
+  function selectRailTabRange(tabId, { additive = false } = {}) {
+    const order = railTabRows().map((row) => row.dataset.tabId);
+    const anchor = order.includes(railSelectionAnchor)
+      ? railSelectionAnchor
+      : tabId;
+    const from = order.indexOf(anchor);
+    const to = order.indexOf(tabId);
+    if (from < 0 || to < 0) return;
+    if (!additive) railTabSelection.clear();
+    for (const id of order.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+      railTabSelection.add(id);
+    }
+    railSelectionAnchor = anchor;
+    applyRailTabSelection();
+  }
+
+  function handleRailPointerDown(event) {
+    if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch" ||
+        readOnlyMode || saveBlocked) return;
+    const target = event.target;
+    const row = target instanceof Element
+      ? target.closest(".doc-tab-row[data-tab-id], .doc-row[data-doc-id]")
+      : null;
+    if (!row || !els.docList.contains(row)) return;
+    railPointer = { id: event.pointerId, row, x: event.clientX, y: event.clientY };
+  }
+
+  // 選択済みのタブはまとめて、未選択のタブはその1枚だけ運ぶ。
+  function startRailDrag(pointer) {
+    railGhostReturn?.();
+
+    const { row } = pointer;
+    const docId = row.dataset.docId;
+    if (docId) {
+      const heading = row.closest(".doc-item-heading");
+      railDrag = { kind: "document", docId, items: [heading], destination: null };
+      setRailDragImage(heading, pointer);
+      document.body.classList.add("rail-tab-dragging");
+      return;
+    }
+    const tabId = row.dataset.tabId;
+    const ids = railTabSelection.has(tabId)
+      ? railTabRows().map((candidate) => candidate.dataset.tabId)
+        .filter((id) => railTabSelection.has(id))
+      : [tabId];
+
+    const selectedIds = new Set(ids);
+    const items = [...els.docList.querySelectorAll(".doc-tab-item")]
+      .filter((item) => selectedIds.has(item.dataset.tabId));
+    const gap = document.createElement("li");
+    gap.className = "rail-drop-gap";
+    gap.setAttribute("aria-hidden", "true");
+    const height = items.reduce((total, item) => total +
+      item.querySelector(".doc-tab-row").getBoundingClientRect().height, 0);
+    gap.style.setProperty("--rail-gap-rows", String(items.length - 1));
+    gap.style.setProperty("--rail-gap-height", `${height}px`);
+    railDrag = { kind: "tab", ids, selectedIds, items, gap, destination: null, pointer: null, tabId };
+    setRailDragImage(row.closest(".doc-tab-item"), pointer);
+    document.body.classList.add("rail-tab-dragging");
+  }
+
+  function setRailDragImage(item, { x, y }) {
+    const rect = item.getBoundingClientRect();
+    const ghost = item.cloneNode(true);
+    ghost.classList.add("rail-drag-ghost");
+    ghost.inert = true;
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.width = `${rect.width}px`;
+    document.body.append(ghost);
+    railDrag.ghost = ghost;
+    railDrag.grabX = x - rect.left;
+    railDrag.grabY = y - rect.top;
+    item.classList.add("rail-ghost-target");
+  }
+
+  function moveRailDragImage(event) {
+    if (!railDrag?.ghost) return;
+    railDrag.ghost.style.left = `${event.clientX - railDrag.grabX}px`;
+    railDrag.ghost.style.top = `${event.clientY - railDrag.grabY}px`;
+  }
+
+  function settleRailDrag(destination) {
+    if (!railDrag) return;
+    const { kind, ids, ghost, docId, tabId } = railDrag;
+    // ドラッグ終了とDOMの再描画をまたいで同じ複製を保持する。
+    railDrag.ghost = null;
+    els.docList.classList.add("rail-drop-settled");
+    animateRailRows(() => {
+      endRailDrag();
+      if (!destination) return;
+      if (kind === "document") moveRailDocument(docId, destination.id, destination.after);
+      else moveRailTabs(ids, destination.doc.id, destination.beforeTabId);
+    }, kind);
+    if (!ghost) return;
+
+    const item = kind === "document"
+      ? els.docList.querySelector(`.doc-item[data-rail-doc-id="${CSS.escape(docId)}"] > .doc-item-heading`)
+      : els.docList.querySelector(`.doc-tab-item[data-tab-id="${CSS.escape(tabId)}"]`);
+    const style = getComputedStyle(els.docList);
+    const duration = parseFloat(style.getPropertyValue("--md-sys-motion-duration-short4"));
+    if (!item || item.closest(".doc-branch")?.inert || !(duration > 0)) {
+      ghost.remove();
+      return;
+    }
+
+    railRowAnimations.get(kind === "document" ? item.parentElement : item)?.cancel();
+    const from = ghost.getBoundingClientRect();
+    const to = item.getBoundingClientRect();
+    item.classList.add("rail-ghost-target");
+    const easing = style.getPropertyValue("--md-sys-motion-easing-emphasized-decelerate").trim();
+    const animation = ghost.animate([
+      { translate: "0 0" },
+      { translate: `${to.left - from.left}px ${to.top - from.top}px`, opacity: 1 },
+    ], { duration, easing, fill: "forwards" });
+    const finish = () => {
+      if (railGhostReturn !== finish) return;
+      railGhostReturn = null;
+      animation.cancel();
+      ghost.remove();
+      item.classList.remove("rail-ghost-target");
+    };
+    railGhostReturn = finish;
+    animation.finished.then(finish, finish);
+  }
+
+  function railDropDestination(event) {
+    if (!railDrag || readOnlyMode || saveBlocked) return null;
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    if (railDrag.kind === "document") return railDocumentDestination(event, target);
+    const list = target?.closest(".doc-children");
+    if (!list || !els.docList.contains(list) || list.parentElement.inert) return null;
+    const column = list.querySelector(".doc-tab-item:not(.dragging), .rail-drop-gap");
+    if (!column) return null;
+    const { left, right } = column.getBoundingClientRect();
+    const { top: listTop, bottom } = list.getBoundingClientRect();
+    if (event.clientX < left || event.clientX >= right ||
+        event.clientY < listTop || event.clientY >= bottom) return null;
+
+    // プレビューが行を押し動かしても、ポインターが静止中なら位置を変更しない。
+    const pointer = railDrag.pointer;
+    if (pointer && pointer.x === event.clientX && pointer.y === event.clientY &&
+        pointer.scrollTop === els.docList.scrollTop && railDrag.destination?.list === list) {
+      return railDrag.destination;
+    }
+
+    const docItem = list.closest(".doc-item");
+    const doc = state.documents.find(
+      (candidate) => candidate.id === docItem?.dataset.railDocId
+    );
+    if (!doc) return null;
+    const rows = [...list.querySelectorAll(".doc-tab-item")]
+      .filter((row) => !railDrag.selectedIds.has(row.dataset.tabId));
+    const beforeRow = rows.find((row) => {
+      // アニメーション中も、ドロップ位置は移動後のレイアウトで判定する。
+      return event.clientY < listTop + row.offsetTop + row.offsetHeight / 2;
+    }) ?? null;
+    let beforeTabId = beforeRow?.dataset.tabId ?? null;
+    if (!beforeRow && rows.length > 0) {
+      const lastId = rows.at(-1).dataset.tabId;
+      const lastIndex = doc.tabs.findIndex((tab) => tab.id === lastId);
+      beforeTabId = doc.tabs.slice(lastIndex + 1)
+        .find((tab) => !railDrag.selectedIds.has(tab.id))?.id ?? null;
+    }
+    return { doc, list, beforeRow, beforeTabId };
+  }
+
+  function railDocumentDestination(event, target) {
+    if (!els.docList.contains(target)) return null;
+    const hovered = target.closest(".doc-item");
+    if (hovered) {
+      const heading = hovered.firstElementChild.getBoundingClientRect();
+      return { row: hovered, id: hovered.dataset.railDocId, after: event.clientY >= heading.top + heading.height / 2 };
+    }
+    // 行間でも、次の行の直前を指定できるようにする。
+    const items = [...els.docList.querySelectorAll(".doc-item")];
+    const next = items.find((item) => item.getBoundingClientRect().top > event.clientY);
+    const row = next ?? items.at(-1);
+    return row ? { row, id: row.dataset.railDocId, after: !next } : null;
+  }
+
+  function showRailDropPreview(destination) {
+    const previous = railDrag.destination;
+    if (railDrag.kind === "document") {
+      if (previous?.row === destination.row && previous?.after === destination.after) return;
+      previous?.row.removeAttribute("data-rail-drop");
+      destination.row.dataset.railDrop = destination.after ? "after" : "before";
+      railDrag.destination = destination;
+      return;
+    }
+    const { list, beforeRow } = destination;
+    if (previous?.list === list && previous.beforeRow === beforeRow) {
+      return;
+    }
+    animateRailRows(() => {
+      for (const item of railDrag.items) item.classList.add("dragging");
+      list.insertBefore(railDrag.gap, beforeRow);
+      railDrag.destination = destination;
+    });
+  }
+
+  function clearRailDropPreview() {
+    if (!railDrag) return;
+    railDrag.pointer = null;
+    if (!railDrag.destination) return;
+    if (railDrag.kind === "document") {
+      railDrag.destination.row.removeAttribute("data-rail-drop");
+    } else {
+      railDrag.gap.remove();
+      for (const item of railDrag.items) item.classList.remove("dragging");
+    }
+    railDrag.destination = null;
+  }
+
+  function handleRailPointerMove(event) {
+    const pointer = railPointer;
+    if (pointer?.id !== event.pointerId) return;
+    if ((event.buttons & 1) === 0) {
+      cancelRailPointer(event);
+      return;
+    }
+    if (!railDrag) {
+      if (!pointer.row.isConnected || readOnlyMode || saveBlocked) {
+        endRailDrag();
+        return;
+      }
+      if (Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) < 6) return;
+      els.docList.setPointerCapture(event.pointerId);
+      startRailDrag(pointer);
+      suppressRailClick = true;
+    }
+    event.preventDefault();
+    moveRailDragImage(event);
+    railDrag.scrollPoint = { clientX: event.clientX, clientY: event.clientY };
+    updateRailDropPreview(railDrag.scrollPoint);
+    if (!railScrollFrame) railScrollFrame = requestAnimationFrame(scrollRailDuringDrag);
+  }
+
+  function updateRailDropPreview(point) {
+    const destination = railDropDestination(point);
+    if (!destination) {
+      if (railDrag.kind === "document") clearRailDropPreview();
+      else railDrag.pointer = null;
+      return;
+    }
+    showRailDropPreview(destination);
+    railDrag.pointer = { x: point.clientX, y: point.clientY, scrollTop: els.docList.scrollTop };
+  }
+
+  function scrollRailDuringDrag(time) {
+    railScrollFrame = 0;
+    const point = railDrag?.scrollPoint;
+    if (!point) return;
+    const { left, right, top, bottom, height } = els.docList.getBoundingClientRect();
+    if (point.clientX < left || point.clientX >= right || point.clientY < top || point.clientY >= bottom) {
+      railDrag.scrollTime = null;
+      return;
+    }
+    const edge = Math.min(48, height / 3);
+    if (edge <= 0) return;
+    const pressure = Math.max(0, (point.clientY - (bottom - edge)) / edge) -
+      Math.max(0, (top + edge - point.clientY) / edge);
+    const elapsed = Math.min(32, time - (railDrag.scrollTime ?? time - 16));
+    const previous = els.docList.scrollTop;
+    if (pressure) els.docList.scrollTop += Math.sign(pressure) * Math.max(1, Math.abs(pressure) * elapsed * 0.8);
+    if (els.docList.scrollTop === previous) {
+      railDrag.scrollTime = null;
+      return;
+    }
+    railDrag.scrollTime = time;
+    updateRailDropPreview(point);
+    railScrollFrame = requestAnimationFrame(scrollRailDuringDrag);
+  }
+
+  function handleRailPointerUp(event) {
+    if (railPointer?.id !== event.pointerId) return;
+    if (!railDrag) {
+      railPointer = null;
+      return;
+    }
+    moveRailDragImage(event);
+    settleRailDrag(railDropDestination(event));
+  }
+
+  function cancelRailPointer(event) {
+    if (!railPointer || (event && event.pointerId !== railPointer.id)) return;
+    if (railDrag) settleRailDrag(null);
+    else railPointer = null;
+  }
+
+  function endRailDrag() {
+    cancelAnimationFrame(railScrollFrame);
+    railScrollFrame = 0;
+    const pointer = railPointer;
+    railPointer = null;
+    if (pointer && els.docList.hasPointerCapture(pointer.id)) {
+      els.docList.releasePointerCapture(pointer.id);
+    }
+    railGhostReturn?.();
+    clearRailDropPreview();
+    if (!railDrag) return;
+    railDrag.ghost?.remove();
+    for (const item of railDrag.items) item.classList.remove("rail-ghost-target");
+    railDrag = null;
+    document.body.classList.remove("rail-tab-dragging");
+  }
+
+  function moveRailDocument(docId, targetId, after, { focusMenu = false } = {}) {
+    if (readOnlyMode || saveBlocked) return;
+    if (docId === targetId) return;
+    const doc = state.documents.find((candidate) => candidate.id === docId);
+    const documents = state.documents.filter((candidate) => candidate.id !== docId);
+    const target = documents.findIndex((candidate) => candidate.id === targetId);
+    if (!doc || target < 0) return;
+    const index = target + Number(after);
+    if (index === state.documents.indexOf(doc)) return;
+    documents.splice(index, 0, doc);
+    state.documents = documents;
+    revision += 1;
+    renderRail();
+    runInBackground(saveNow(), "editor.save");
+    if (focusMenu) {
+      els.docList.querySelector(`[data-menu-doc-id="${CSS.escape(docId)}"]`)?.focus();
+    }
+  }
+
+  // tabIds の並び順で、targetDoc の beforeTabId の直前へ移す。
+  function moveRailTabs(tabIds, targetDocId, beforeTabId = null) {
+    const targetDoc = state.documents.find((doc) => doc.id === targetDocId);
+    if (!targetDoc) return false;
+
+    const movedIds = new Set(tabIds);
+    const movedTabs = [];
+    for (const tabId of tabIds) {
+      const found = findTabById(tabId);
+      if (!found || movedTabs.includes(found.tab)) continue;
+      movedTabs.push(found.tab);
+    }
+    if (movedTabs.length === 0) return false;
+
+    const remaining = targetDoc.tabs.filter((tab) => !movedIds.has(tab.id));
+    let insertAt = remaining.length;
+    if (beforeTabId) {
+      const position = remaining.findIndex((tab) => tab.id === beforeTabId);
+      if (position >= 0) insertAt = position;
+    }
+    const nextTargetTabs = [
+      ...remaining.slice(0, insertAt),
+      ...movedTabs,
+      ...remaining.slice(insertAt),
+    ];
+
+    captureActiveContent();
+    let changed = false;
+    for (const doc of state.documents) {
+      const next = doc.id === targetDoc.id
+        ? nextTargetTabs
+        : doc.tabs.filter((tab) => !movedIds.has(tab.id));
+      if (
+        next.length === doc.tabs.length &&
+        next.every((tab, index) => tab.id === doc.tabs[index].id)
+      ) {
+        continue;
+      }
+      changed = true;
+      doc.tabs = next;
+      doc.updatedAt = now();
+      if (!next.some((tab) => tab.id === doc.activeTabId)) {
+        doc.activeTabId = next[0]?.id ?? null;
+      }
+    }
+    if (!changed) return false;
+
+    // すべてのタブが別のドキュメントへ移っても、ドキュメント行は残す。
+    // 空のドキュメントは保存できないので、空のタブを 1 つだけ作る
+    for (const doc of state.documents) {
+      if (doc.tabs.length > 0) continue;
+      const tab = createTab(nextTabNumber(doc));
+      doc.tabs.push(tab);
+      doc.activeTabId = tab.id;
+      doc.updatedAt = now();
+    }
+
+    revision += 1;
+    clearRailTabSelection();
+    renderRail();
+    renderWorkspace();
+    applyView();
+    scheduleSave();
+
+    requestAnimationFrame(() => {
+      const row = els.docList.querySelector(
+        `.doc-tab-row[data-tab-id="${CSS.escape(movedTabs[0].id)}"]`
+      );
+      const focus = row ?? els.docList.querySelector(
+        `[data-doc-id="${CSS.escape(targetDoc.id)}"]`
+      );
+      focus?.focus({ preventScroll: true, focusVisible: false });
+    });
+    return true;
+  }
+
+  function updateDocRow(doc, row = els.docList.querySelector(`[data-doc-id="${CSS.escape(doc.id)}"]`)) {
+    if (!row) return;
+
+    row.querySelector(".doc-name").textContent = doc.title;
+    row.querySelector(".doc-count").textContent = doc.tabs.length;
+    row.setAttribute("aria-label", `${doc.title}、${doc.tabs.length} タブ`);
+    row.title = `${doc.title}\n${relativeTime(doc.updatedAt)}`;
+    row.previousElementSibling.setAttribute("aria-label", `${doc.title}のタブ`);
+    row.nextElementSibling.setAttribute("aria-label", `${doc.title}の操作`);
+  }
+
+  function refreshRailAfterRename(doc) {
+    if (railSearchText(els.docSearch.value)) renderRail();
+    else updateDocRow(doc);
   }
 
   /* ---------- Tabs ---------- */
@@ -2892,6 +3593,8 @@
     }
 
     els.tabs.append(fragment);
+    const railTabs = document.getElementById(`rail-tabs-${doc.id}`);
+    if (railTabs && !railTabs.parentElement.inert) renderRailTabs(doc, railTabs);
 
     const activeTab = getActiveTab(doc);
     if (activeTab) {
@@ -2901,14 +3604,24 @@
       );
     }
 
-    const activeButton = activeTab
-      ? document.getElementById(`tab-${activeTab.id}`)
-      : null;
-    if (activeButton) {
-      requestAnimationFrame(() => {
-        activeButton.scrollIntoView({ block: "nearest", inline: "nearest" });
-      });
-    }
+    if (activeTab) requestAnimationFrame(revealActiveTab);
+  }
+
+  function revealActiveTab() {
+    els.tabs.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function handleTabWheel(event) {
+    const mode = event.deltaMode;
+    if (event.deltaX || !event.deltaY || event.ctrlKey || event.metaKey ||
+        els.tabs.scrollWidth <= els.tabs.clientWidth) return;
+    const unit = mode === WheelEvent.DOM_DELTA_PAGE
+      ? els.tabs.clientWidth
+      : mode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+    const left = els.tabs.scrollLeft;
+    els.tabs.scrollLeft += event.deltaY * unit;
+    if (els.tabs.scrollLeft !== left) event.preventDefault();
   }
 
   function setActiveTab(tabId, { focus = "editor", atEnd = false } = {}) {
@@ -2921,7 +3634,6 @@
     if (doc.activeTabId !== tab.id) {
       saveCurrentViewState();
       doc.activeTabId = tab.id;
-      doc.updatedAt = now();
       revision += 1;
       scheduleSave();
     }
@@ -3042,13 +3754,19 @@
     viewStates.delete(tabId);
   }
 
-  function addTab() {
+  function requestAddTab() {
     const doc = getActiveDoc();
-    if (!doc) return;
+    if (!doc || readOnlyMode || saveBlocked) return;
+    openRenameDialog("new-tab", doc.id);
+  }
 
+  function addTab(docId, title) {
+    const doc = getActiveDoc();
+    if (doc?.id !== docId || readOnlyMode || saveBlocked) return;
     saveCurrentViewState();
 
     const tab = createTab(nextTabNumber(doc));
+    tab.title = title;
     doc.tabs.push(tab);
     doc.activeTabId = tab.id;
     doc.updatedAt = now();
@@ -3058,7 +3776,7 @@
     renderTabs();
     syncEditorToActiveTab({ focus: true, atEnd: true });
     updateDocRow(doc);
-    scheduleSave();
+    runInBackground(saveNow(), "editor.save");
   }
 
   function renameTab(tabId, title) {
@@ -3072,7 +3790,7 @@
     revision += 1;
 
     renderTabs();
-    updateDocRow(found.doc);
+    renderRail();
     scheduleSave();
 
     requestAnimationFrame(() => {
@@ -3081,9 +3799,10 @@
   }
 
   function moveTab(tabId, delta) {
-    const doc = getActiveDoc();
-    if (!doc) return;
+    const found = findTabById(tabId);
+    if (!found) return;
 
+    const { doc } = found;
     const index = doc.tabs.findIndex((tab) => tab.id === tabId);
     if (index < 0) return;
 
@@ -3096,6 +3815,7 @@
     revision += 1;
 
     renderTabs();
+    renderRail();
     scheduleSave();
     requestAnimationFrame(() => {
       document.getElementById(`tab-${tabId}`)?.focus();
@@ -3118,9 +3838,7 @@
       els.docTitle.value = doc.title;
     }
 
-    updateDocRow(doc);
-
-    if (els.docSearch.value.trim()) renderRail();
+    refreshRailAfterRename(doc);
     scheduleSave();
 
     requestAnimationFrame(() => {
@@ -3398,6 +4116,7 @@
       doc.tabs = reordered;
       doc.updatedAt = now();
       revision += 1;
+      renderRail();
       scheduleSave();
     }
 
@@ -3409,13 +4128,18 @@
 
   /* ---------- Documents ---------- */
 
-  function openDocument(docId) {
+  function openDocument(docId, tabId = null) {
     const doc = state.documents.find((candidate) => candidate.id === docId);
     if (!doc) return;
 
-    if (state.activeDocumentId !== docId) {
+    const tab = tabId ? doc.tabs.find((candidate) => candidate.id === tabId) : null;
+    const tabChanged = tab && doc.activeTabId !== tab.id;
+    if (state.activeDocumentId !== docId || tabChanged) {
       saveCurrentViewState();
       state.activeDocumentId = docId;
+      if (tabChanged) {
+        doc.activeTabId = tab.id;
+      }
       ensureActiveTab(doc);
       revision += 1;
       scheduleSave();
@@ -3423,7 +4147,6 @@
 
     closeDrawer({ restoreFocus: false });
     renderRail();
-    setActiveRow(docId);
     renderWorkspace();
     applyView();
 
@@ -3436,6 +4159,7 @@
     // 読み込みに失敗した状態で作ると、保存済みのデータを上書きしかねない
     if (loadError !== null) return;
     saveCurrentViewState();
+    clearRailTabSelection();
 
     const doc = createDocument();
     state.documents.unshift(doc);
@@ -3468,6 +4192,7 @@
 
     const wasActive = state.activeDocumentId === docId;
     const [doc] = state.documents.splice(index, 1);
+    railExpansion.delete(doc.id);
 
     for (const tab of doc.tabs) disposeTabModel(tab.id);
 
@@ -3482,7 +4207,7 @@
       if (compactQuery.matches) {
         state.activeDocumentId = null;
       } else {
-        const next = sortedDocuments()[0] ?? null;
+        const next = state.documents[0] ?? null;
         state.activeDocumentId = next?.id ?? null;
       }
     }
@@ -3698,11 +4423,10 @@
   /* ---------- Menus ---------- */
 
   function openTabMenu(tabId, anchor) {
-    const doc = getActiveDoc();
-    if (!doc) return;
+    const found = findTabById(tabId);
+    if (!found) return;
 
-    const tab = doc.tabs.find((candidate) => candidate.id === tabId);
-    if (!tab) return;
+    const { doc, tab } = found;
 
     openMenu(
       anchor,
@@ -3740,8 +4464,10 @@
   }
 
   function openDocumentMenu(docId, anchor) {
-    const doc = state.documents.find((candidate) => candidate.id === docId);
-    if (!doc) return;
+    const index = state.documents.findIndex((candidate) => candidate.id === docId);
+    if (index < 0) return;
+    const previous = state.documents[index - 1];
+    const next = state.documents[index + 1];
 
     openMenu(
       anchor,
@@ -3749,13 +4475,26 @@
         {
           label: "名前を変更",
           iconName: "edit",
-          onSelect: () => openRenameDialog("document", doc.id),
+          onSelect: () => openRenameDialog("document", docId),
+        },
+        {
+          label: "上へ移動",
+          iconName: "chevron",
+          flipIcon: true,
+          disabled: !previous,
+          onSelect: () => moveRailDocument(docId, previous.id, false, { focusMenu: true }),
+        },
+        {
+          label: "下へ移動",
+          iconName: "chevron",
+          disabled: !next,
+          onSelect: () => moveRailDocument(docId, next.id, true, { focusMenu: true }),
         },
         {
           label: "削除",
           iconName: "trash",
           danger: true,
-          onSelect: () => requestDeleteDocument(doc.id),
+          onSelect: () => requestDeleteDocument(docId),
         },
       ],
       "ドキュメントの操作"
@@ -3780,7 +4519,9 @@
         if (item.title) button.title = item.title;
       }
 
-      button.append(icon(item.iconName ?? "note"));
+      const symbol = icon(item.iconName ?? "note");
+      if (item.flipIcon) symbol.classList.add("menu-icon-flipped");
+      button.append(symbol);
       const label = document.createElement("span");
       label.textContent = item.label;
       button.append(label);
@@ -3885,11 +4626,18 @@
   /* ---------- Dialogs ---------- */
 
   function openRenameDialog(kind, id) {
+    if (els.renameDialog.open || pendingRename) return;
     let currentTitle = "";
     let dialogTitle = "";
     let fieldLabel = "";
 
-    if (kind === "tab") {
+    if (kind === "new-tab") {
+      const doc = getActiveDoc();
+      if (doc?.id !== id) return;
+      currentTitle = `タブ ${nextTabNumber(doc)}`;
+      dialogTitle = "新規タブ";
+      fieldLabel = "タブ名";
+    } else if (kind === "tab") {
       const found = findTabById(id);
       if (!found) return;
       currentTitle = found.tab.title;
@@ -3904,11 +4652,12 @@
     }
 
     closeMenu({ restoreFocus: false });
-    pendingRename = { kind, id };
+    pendingRename = { kind, id, locationRevision: vaultLocationRevision };
     els.renameTitle.textContent = dialogTitle;
     els.renameLabel.textContent = fieldLabel;
     els.renameInput.maxLength = kind === "document" ? 120 : 80;
     els.renameInput.value = currentTitle;
+    els.renameSubmit.textContent = kind === "new-tab" ? "作成" : "保存";
     els.renameInput.setCustomValidity("");
     els.renameDialog.returnValue = "";
     els.renameDialog.showModal();
@@ -3921,6 +4670,11 @@
 
   function focusRenameTarget(pending) {
     if (!pending) return;
+
+    if (pending.kind === "new-tab") {
+      els.addTab.focus();
+      return;
+    }
 
     if (pending.kind === "tab") {
       document.getElementById(`tab-${pending.id}`)?.focus();
@@ -3940,6 +4694,11 @@
 
     const title = els.renameInput.value.trim();
     if (els.renameDialog.returnValue === "ok" && title) {
+      if (pending.locationRevision !== vaultLocationRevision || readOnlyMode || saveBlocked) return;
+      if (pending.kind === "new-tab") {
+        addTab(pending.id, title);
+        return;
+      }
       if (pending.kind === "tab") {
         renameTab(pending.id, title);
         return;
@@ -3974,6 +4733,9 @@
 
   function renderSettings() {
     const styles = getComputedStyle(document.documentElement);
+    els.settingEnterKey.checked = settings.enterKey;
+    els.settingEnterKeySeconds.value = settings.enterKeySeconds;
+    els.settingEnterKeySeconds.disabled = !settings.enterKey;
     els.settingColonAssist.checked = settings.colonAssist;
     els.settingColonHalfWidth.checked = settings.colonHalfWidth;
     updateColonControls();
@@ -4337,6 +5099,7 @@
     });
     installYamlListKeys();
     installYamlColonAssist();
+    installImeKeySeparator();
     // 「キー: 値」の折り返しを値の位置に揃え、折り返した行での IME の表示を直す
     NT.monacoWrap?.install(editor, monaco);
     tabSearchDecorations = editor.createDecorationsCollection();
@@ -4475,18 +5238,8 @@
     let converting = false;
     // 直前の自動変換の跡。直後に打った空白 1 つを吸収するのに使う
     let lastConversion = null;
-    // その場で確定させた文字と、その変換の跡。同時に押したキー（「ー」と「＾」）が
-    // あると、日本語入力が確定済みの文字をもう一度変換中の文字として入れ直す
-    // ことがある（「- ー＾」）。その重なりを 1 文字消すのに使う
-    let forced = null;
-    let echo = null;
-    const ECHO_WINDOW_MS = 300;
     const TRIGGERS = new Set(["：", "ー", "－"]);
     const SPACES = new Set([" ", "　"]);
-
-    const editFor = (line, column) =>
-      (settings.colonAssist && NT.yamlColon.colonEdit(line, column, { halfWidth: settings.colonHalfWidth })) ||
-      NT.yamlColon.dashEdit(line, column);
 
     const convert = () => {
       if (converting || readOnlyMode) return;
@@ -4497,7 +5250,16 @@
       if (!selection.isEmpty()) return;
 
       const { lineNumber, column } = selection.getPosition();
-      const edit = editFor(model.getLineContent(lineNumber), column);
+      const line = model.getLineContent(lineNumber);
+      let edit = settings.colonAssist
+        ? NT.yamlColon.colonEdit(line, column, { halfWidth: settings.colonHalfWidth })
+        : null;
+      if (!edit) {
+        const dash = NT.yamlColon.dashEdit(line, column);
+        if (dash && isYamlBlockEntry(model, lineNumber, line.slice(0, dash.startColumn - 1) + "- []")) {
+          edit = dash;
+        }
+      }
       if (!edit) return;
 
       const caret = edit.startColumn + edit.text.length;
@@ -4515,11 +5277,6 @@
           [new monaco.Selection(lineNumber, caret, lineNumber, caret)]
         );
         editor.pushUndoStop();
-        const forcedChar = forced && performance.now() - forced.at < ECHO_WINDOW_MS ? forced.char : null;
-        forced = null;
-        echo = forcedChar
-          ? { model, lineNumber, column: caret, char: forcedChar, at: performance.now(), seen: false }
-          : null;
         // 変換が空白を足したときだけ、続けて打つ空白を吸収する
         lastConversion = edit.text.endsWith(" ")
           ? { model, lineNumber, column: caret, versionId: model.getVersionId() }
@@ -4571,81 +5328,119 @@
     });
     editor.onDidCompositionEnd(() => {
       composing = false;
-      if (dropEcho()) return;
       if (absorbSpace()) return;
       convert();
     });
 
-    // 変換の直後に、確定済みの文字が入れ直されていたら（「- ー＾」）、重なった
-    // 1 文字を消す（「- ＾」）。押した「＾」は残す
-    function dropEcho() {
-      const mark = echo;
-      if (!mark?.seen) return false;
-      echo = null;
-      const model = editor.getModel();
-      if (model !== mark.model || readOnlyMode) return false;
-      const { lineNumber, column } = mark;
-      if (lineNumber > model.getLineCount()) return false;
-      if (model.getLineContent(lineNumber)[column - 1] !== mark.char) return false;
-      converting = true;
-      try {
-        editor.executeEdits("yaml-colon", [
-          { range: new monaco.Range(lineNumber, column, lineNumber, column + 1), text: "" },
-        ]);
-        editor.pushUndoStop();
-      } finally {
-        converting = false;
-      }
-      return true;
-    }
+    installQuoteKey();
+  }
 
-    // 日本語入力では「：」「ー」が変換中のまま残り、確定するまで直せない。変換中の
-    // 文字がそれ 1 文字だけで、確定すれば直る位置なら、その場で確定させる。
-    // ブラウザには確定させる命令がないので、入力欄のフォーカスを一瞬外す（Chrome は
-    // フォーカスが外れると変換中の文字を確定する）。かなを変換せずに打った
-    // 「ていぎ：」は、ひらがなのまま確定してしまうので触らない
-    // Monaco が入力欄でイベントを止めることがあるので、外側で先に（capture で）受ける。
-    // getDomNode() はモデルが入る前は null なので、常にある外枠に付ける
-    editor.getContainerDomNode().addEventListener(
-      "compositionupdate",
-      (event) => {
-        if (readOnlyMode) return;
-        const textarea = event.target;
-        const data = event.data ?? "";
-        const recentEcho = echo && !echo.seen && performance.now() - echo.at < ECHO_WINDOW_MS;
-        if (recentEcho && data.length > 1 && data.startsWith(echo.char)) {
-          // 入れ直された「ー＾」も確定させ、確定したら dropEcho で重なりを消す
-          echo.seen = true;
-        } else {
-          if (!TRIGGERS.has(data) || !wouldConvert(data)) return;
-          forced = { char: data, at: performance.now() };
-        }
-        setTimeout(() => {
-          if (document.activeElement !== textarea) return;
-          textarea.blur();
-          editor.focus();
-        }, 0);
-      },
-      true
-    );
+  function isYamlBlockEntry(model, lineNumber, probe, key) {
+    const yaml = globalThis.jsyaml;
+    if (!yaml) return false;
+    const before = model.getValueInRange(new monaco.Range(1, 1, lineNumber, 1));
+    return NT.yamlColon.isBlockEntry(before + probe, yaml, key);
+  }
 
-    function wouldConvert(char) {
+  function installImeKeySeparator() {
+    const container = editor.getContainerDomNode();
+    const enabled = editor.createContextKey("ntImeKeySeparator", false);
+    let composition = null;
+    let pending = null;
+
+    const disarm = () => {
+      pending = null;
+      enabled.set(false);
+    };
+    const reset = () => {
+      composition = null;
+      disarm();
+    };
+    const matches = (mark) => {
+      const selection = editor.getSelection();
+      return editor.getModel() === mark.model && editor.getSelections()?.length === 1 &&
+        selection?.isEmpty() && selection.positionLineNumber === mark.lineNumber &&
+        selection.positionColumn === mark.column;
+    };
+
+    editor.onDidCompositionStart(() => {
+      reset();
+      if (!settings.enterKey || readOnlyMode) return;
       const model = editor.getModel();
       const position = editor.getPosition();
-      if (!model || !position) return false;
+      if (!model || !position) return;
       const { lineNumber, column } = position;
-      const line = model.getLineContent(lineNumber);
-      // 変換中の文字がもうモデルに入っていれば、カーソルはその直後にある
-      const inModel = line[column - 2] === char;
-      const typed = inModel ? line : line.slice(0, column - 1) + char + line.slice(column - 1);
-      const after = inModel ? column : column + 1;
-      if (editFor(typed, after)) return true;
-      // 「a: b：」の行末の「：」は文字を変えないが、確定しておかないと、Enter の
-      // 1 回目が日本語入力の確定に使われて、キーにまとめる変換が効かない
-      return char === "：" && !typed.slice(after - 1).trim() && Boolean(NT.yamlColon.quoteKeyEdit(typed));
-    }
+      const prefix = model.getLineContent(lineNumber);
+      const start = { model, lineNumber, column, prefix, confirmed: false, text: "" };
+      if (column === prefix.length + 1 && matches(start)) {
+        composition = start;
+      }
+    });
 
-    installQuoteKey();
+    // IME confirmation and the following editor Enter are separate events.
+    // Observe the confirmation in capture without intercepting the IME key.
+    container.addEventListener("keydown", (event) => {
+      const enter = event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
+      const plainEnter = enter && !event.repeat && !event.altKey &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey;
+      if (composition) composition.confirmed = plainEnter;
+      const mark = pending;
+      if (!mark) return;
+      if (!plainEnter || event.isComposing ||
+          !settings.enterKey || readOnlyMode || performance.now() > pending.expires ||
+          !matches(mark) || mark.model.getVersionId() !== mark.version) {
+        disarm();
+        return;
+      }
+      // If another command handles this Enter, the following Enter is ordinary.
+      setTimeout(() => {
+        if (pending === mark) disarm();
+      }, 0);
+    }, true);
+    container.addEventListener("compositionend", (event) => {
+      if (composition) composition.text = event.data;
+    }, true);
+
+    editor.onDidCompositionEnd(() => {
+      const finished = composition;
+      composition = null;
+      if (!finished?.confirmed || !settings.enterKey || readOnlyMode) return;
+      const { model, lineNumber, prefix, text } = finished;
+      const separator = NT.yamlColon.keySeparator(prefix, text);
+      if (!separator) return;
+      const line = prefix + text;
+      const mark = { model, lineNumber, column: line.length + 1 };
+      if (!matches(mark) || model.getLineContent(lineNumber) !== line ||
+          !isYamlBlockEntry(model, lineNumber, line + separator + "[]", text)) return;
+      pending = {
+        ...mark,
+        separator,
+        version: model.getVersionId(),
+        expires: performance.now() + settings.enterKeySeconds * 1000,
+      };
+      enabled.set(true);
+    });
+
+    container.addEventListener("pointerdown", reset, true);
+    editor.onDidBlurEditorText(reset);
+    editor.onDidChangeModel(reset);
+    editor.onDidChangeModelContent(disarm);
+    editor.onDidChangeCursorSelection(() => {
+      if (pending && !matches(pending)) disarm();
+    });
+    editor.addCommand(monaco.KeyCode.Enter, () => {
+      const mark = pending;
+      disarm();
+      if (!mark) return;
+      const { lineNumber, column, separator } = mark;
+      const caret = column + separator.length;
+      editor.pushUndoStop();
+      editor.executeEdits("yaml-ime-key", [{
+        range: new monaco.Range(lineNumber, column, lineNumber, column),
+        text: separator,
+      }], [new monaco.Selection(lineNumber, caret, lineNumber, caret)]);
+      editor.pushUndoStop();
+    }, "ntImeKeySeparator && editorTextFocus && !suggestWidgetVisible && !editorReadonly");
   }
 
   // 「a: b」に子は付けられない（YAML ではキーの値は文字か子のどちらか）。行末に
@@ -4818,14 +5613,26 @@
   function bindStaticEvents() {
     els.newDoc.addEventListener("click", addDocument);
     els.emptyNewDoc.addEventListener("click", addDocument);
-    els.addTab.addEventListener("click", addTab);
+    els.addTab.addEventListener("click", requestAddTab);
     els.toggleRail.addEventListener("click", toggleRailPanel);
-    els.drawerClose.addEventListener("click", () => closeDrawer());
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
     els.openSettings.addEventListener("click", openSettings);
     els.settingFileExtension.addEventListener("change", () => {
       runInBackground(changeFileExtension(), "editor.vault");
+    });
+    els.settingEnterKey.addEventListener("change", () => {
+      settings.enterKey = els.settingEnterKey.checked;
+      els.settingEnterKeySeconds.disabled = !settings.enterKey;
+      saveSettings();
+    });
+    els.settingEnterKeySeconds.addEventListener("change", () => {
+      const input = els.settingEnterKeySeconds;
+      if (!input.reportValidity() || !validEnterKeySeconds(input.valueAsNumber)) {
+        return;
+      }
+      settings.enterKeySeconds = input.valueAsNumber;
+      saveSettings();
     });
     els.settingColonAssist.addEventListener("change", () => {
       settings.colonAssist = els.settingColonAssist.checked;
@@ -4903,14 +5710,18 @@
     });
     els.tabSearchResultTabs.addEventListener("keydown", (event) => {
       if (isImeKey(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const index = Number(event.target.dataset?.resultTabIndex);
-      if (!Number.isInteger(index)) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const tab = target.closest("button[data-result-tab-index]");
+      if (!tab) return;
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
-        if (event.key === "ArrowUp") els.tabSearchInput.focus();
+        event.stopPropagation();
+        if (event.key === "ArrowUp") els.tabSearchInput.focus({ preventScroll: true });
         else moveTabSearchPreview(1);
         return;
       }
+      const index = Number(tab.dataset.resultTabIndex);
       const total = tabSearchSnapshot.groups.length;
       const positions = {
         ArrowLeft: Math.max(0, index - 1),
@@ -4978,7 +5789,10 @@
       }
     });
 
-    els.docSearch.addEventListener("input", renderRail);
+    els.docSearch.addEventListener("input", () => {
+      clearRailTabSelection();
+      renderRail();
+    });
     els.docSearch.addEventListener("keydown", (event) => {
       if (isImeKey(event)) return;
       if (event.key === "Escape" && els.docSearch.value) {
@@ -5007,6 +5821,12 @@
     els.renameInput.addEventListener("input", () => {
       els.renameInput.setCustomValidity("");
     });
+    els.renameForm.addEventListener("submit", (event) => {
+      if (els.renameInput.value.trim()) return;
+      event.preventDefault();
+      els.renameInput.setCustomValidity("名前を入力してください");
+      els.renameInput.reportValidity();
+    });
 
     els.docTitle.addEventListener("focus", () => {
       titleEditStart = getActiveDoc()?.title ?? "";
@@ -5019,7 +5839,7 @@
       doc.title = els.docTitle.value;
       doc.updatedAt = now();
       revision += 1;
-      updateDocRow(doc);
+      refreshRailAfterRename(doc);
       scheduleSave();
     });
 
@@ -5038,7 +5858,7 @@
         if (doc) {
           doc.title = titleEditStart;
           els.docTitle.value = titleEditStart;
-          updateDocRow(doc);
+          refreshRailAfterRename(doc);
           revision += 1;
           scheduleSave();
         }
@@ -5056,18 +5876,41 @@
         els.docTitle.value = title;
         doc.updatedAt = now();
         revision += 1;
-        updateDocRow(doc);
+        refreshRailAfterRename(doc);
         scheduleSave();
       }
     });
 
     els.tabs.addEventListener("keydown", handleTabListKeydown);
+    els.tabs.addEventListener("wheel", handleTabWheel, { passive: false });
+    new ResizeObserver(revealActiveTab).observe(els.tabs);
     els.tabs.addEventListener("pointerdown", handleTabPointerDown);
     els.tabs.addEventListener("pointermove", handleTabPointerMove, {
       passive: false,
     });
     els.tabs.addEventListener("pointerup", handleTabPointerUp);
     els.tabs.addEventListener("pointercancel", handleTabPointerCancel);
+
+    document.addEventListener("pointerdown", () => { suppressRailClick = false; }, true);
+    els.docList.addEventListener("pointerdown", handleRailPointerDown);
+    document.addEventListener("pointermove", handleRailPointerMove);
+    document.addEventListener("pointerup", handleRailPointerUp);
+    document.addEventListener("pointercancel", cancelRailPointer);
+    els.docList.addEventListener("lostpointercapture", cancelRailPointer);
+    window.addEventListener("blur", () => cancelRailPointer());
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !railDrag) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelRailPointer();
+    }, true);
+    els.docList.addEventListener("click", (event) => {
+      if (!suppressRailClick || event.detail === 0) return;
+      suppressRailClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+    document.addEventListener("pointermove", () => els.docList.classList.remove("rail-drop-settled"));
     els.contextMenu.addEventListener("keydown", handleMenuKeydown);
 
     els.confirmDialog.addEventListener("close", handleConfirmClose);
@@ -5256,6 +6099,36 @@
     if (anyDialogOpen()) return;
     if (!els.contextMenu.hidden) return;
 
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "a" &&
+      target instanceof Element &&
+      els.docList.contains(target)
+    ) {
+      const rows = railTabRows();
+      if (rows.length > 0) {
+        event.preventDefault();
+        railTabSelection.clear();
+        for (const row of rows) railTabSelection.add(row.dataset.tabId);
+        railSelectionAnchor = rows[0].dataset.tabId;
+        applyRailTabSelection();
+      }
+      return;
+    }
+
+    if (
+      event.key === "Escape" &&
+      railTabSelection.size > 0 &&
+      !inEditor &&
+      !inField
+    ) {
+      event.preventDefault();
+      clearRailTabSelection();
+      return;
+    }
+
     if (event.key === "Escape" && isDrawerOpen()) {
       event.preventDefault();
       closeDrawer();
@@ -5344,7 +6217,7 @@
     }
 
     if (!compactQuery.matches && state.documents.length > 0) {
-      state.activeDocumentId = sortedDocuments()[0].id;
+      state.activeDocumentId = state.documents[0].id;
     }
   }
 
@@ -5400,6 +6273,7 @@
     finishImageRemoval?.();
     cancelImageResize?.();
     saveBlocked = true;
+    endRailDrag();
     clearTimeout(saveTimer);
     saveTimer = null;
     clearTimeout(vaultReloadTimer);
@@ -5463,14 +6337,14 @@
       });
       await editorLock.acquire();
     }
+    vaultClient?.onChange(handleVaultChanged);
     state = await loadState();
     stateLoaded = true;
     applyInitialView();
 
     if (vaultMode) {
       updateVaultStatus(vaultReachableAtStart ? "vault" : "error");
-      vaultClient?.onChange(handleVaultChanged);
-      vaultWatchSuppressedUntil = Date.now() + 1500;
+      if (remotePending) handleVaultChanged();
       vaultClient?.onStatus(({ available, root }) => {
         if (!vaultMode) return;
         if (available) {
@@ -5504,6 +6378,11 @@
         null,
         9000
       );
+    }
+
+    if (vaultRecoveredTabs.length > 0) {
+      showRecoveredTabs(vaultRecoveredTabs.length);
+      scheduleSave();
     }
 
     if (loadError !== null) {

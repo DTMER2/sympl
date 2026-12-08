@@ -2,7 +2,34 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { colonEdit } = require("../../lib/yaml-colon.js");
+const { colonEdit, keySeparator, isBlockEntry } = require("../../lib/yaml-colon.js");
+const yaml = require("../../vendor/js-yaml/js-yaml.min.js");
+
+test("Enter assistance accepts a fresh Japanese label or a key in an empty list item", () => {
+  assert.equal(keySeparator("", "定義"), ": ");
+  assert.equal(keySeparator("    - ", "CD4陽性"), ": ");
+  for (const [prefix, text] of [
+    ["本文", "定義"], ["メモ: ", "定義"], ["", "plain"],
+    ["", "説明します。"], ["", "12：30"], ["", "＃メモ"], ["", ""],
+  ]) {
+    assert.equal(keySeparator(prefix, text), null);
+  }
+});
+
+test("input assistance checks that the candidate starts an actual block entry", () => {
+  assert.equal(isBlockEntry("定義: []", yaml, "定義"), true);
+  assert.equal(isBlockEntry("資料:\r\n    - 定義: []", yaml, "定義"), true);
+  assert.equal(isBlockEntry("資料:\n    - []", yaml), true);
+  for (const source of [
+    "メモ: |\n    定義: []", "メモ: >-\n    定義: []",
+    "メモ: [\n    定義: []", "メモ: '未確定\n    定義: []",
+    "定義: 既存\n定義: []",
+  ]) {
+    assert.equal(isBlockEntry(source, yaml, "定義"), false, source);
+  }
+  assert.equal(isBlockEntry("メモ: |\n    - []", yaml), false);
+  assert.equal(isBlockEntry("メモ: |\n    本文\n- []", yaml), false);
+});
 
 // column is 1-based and sits just after the typed "："
 const typed = (line) => colonEdit(line, line.length + 1);

@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { valuePrefix, hangingIndent, columnWidth } = require("../../lib/yaml-wrap.js");
+const { valuePrefix, wrapPrefix, hangingIndent, columnWidth } = require("../../lib/yaml-wrap.js");
 
 test("a key: value line continues under the value", () => {
   // 4 spaces + 定義 (2 full-width = 4) + ": " = 10
@@ -44,6 +44,21 @@ test("a dash that starts a key is not a list marker", () => {
 test("full-width width follows the font ratio", () => {
   assert.equal(columnWidth("定義", 1.8), 3.6);
   assert.equal(hangingIndent("定義: x", 1.8), 6); // 3.6 + 2 = 5.6 → 6
+});
+
+test("wrapPrefix aligns plain lines to their own text", () => {
+  assert.deepEqual(wrapPrefix("plain text without a value"), { lead: "", key: "", sep: "" });
+  assert.deepEqual(wrapPrefix("    複数のホルモンが足りないときは"), { lead: "    ", key: "", sep: "" });
+  assert.deepEqual(wrapPrefix("\u3000全角の字下げ"), { lead: "\u3000", key: "", sep: "" });
+  assert.deepEqual(wrapPrefix("弛緩出血:"), { lead: "", key: "", sep: "" });
+  assert.deepEqual(wrapPrefix("    - "), { lead: "    ", key: "", sep: "" });
+  // a tab's width depends on tab stops, so those lines keep Monaco's indent
+  assert.equal(wrapPrefix("\t複数"), null);
+});
+
+test("wrapPrefix keeps the value start for key and list lines", () => {
+  assert.deepEqual(wrapPrefix("    定義: 本文"), { lead: "    ", key: "定義", sep: ": " });
+  assert.deepEqual(wrapPrefix("    - 本文"), { lead: "    - ", key: "", sep: "" });
 });
 
 test("valuePrefix splits the text in front of the value", () => {
