@@ -39,8 +39,9 @@ test("moveTabs: moves several tabs into another document in the given order", ()
   assert.deepEqual(ids(state, "a"), ["a2"]);
   assert.deepEqual(ids(state, "b"), ["b1", "a3", "a1", "b2"]);
   assert.deepEqual(fx.movedIds, ["a3", "a1"]);
-  assert.equal(state.documents[0].updatedAt, 50);
+  // 移した先が、移した元より新しい（一覧で上に来る）
   assert.equal(state.documents[1].updatedAt, 50);
+  assert.equal(state.documents[0].updatedAt, 49);
 });
 
 test("moveTabs: the open tab moved away falls back to the first tab left", () => {
