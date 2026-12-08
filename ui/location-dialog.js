@@ -1,16 +1,16 @@
 /*
- * 保存先（iCloud Drive など）を選ぶダイアログ。
- * 依存: NT.locationForm（lib/location-form.js）, NT.toAppError（lib/errors.js）
- * 公開: NT.locationDialog.create(deps) → { requestLocationSettings }
+ * Dialog for choosing where notes are saved (iCloud Drive and so on).
+ * Depends on: NT.locationForm (lib/location-form.js), NT.toAppError (lib/errors.js)
+ * Exposes: NT.locationDialog.create(deps) → { requestLocationSettings }
  *
- * deps（フォルダ同期の状態は editor.js が持ち、ここは関数越しに触る）:
- *   vaultClient            ホストとの通信（無ければ null）
- *   isReadOnly()           別の画面で編集中か
- *   isVaultUsable()        フォルダに保存しているか、ホストにつなげるか
- *   holdVaultWatch()       切り替え中に旧フォルダの変更通知で読み込み直さないようにする
- *   releaseVaultWatch()    切り替えが終わった（失敗も含む）。止めていた読み込み直しを戻す
- *   prepareLocationSwitch()  今のノートをフォルダへ送る。送れなければ false
- *   adoptLocation(info)    新しい保存先を読み込んで画面へ反映する
+ * deps (editor.js holds the folder sync state; this file reaches it through functions):
+ *   vaultClient            communication with the host (null when there is none)
+ *   isReadOnly()           whether another screen is editing
+ *   isVaultUsable()        whether saving to a folder, or a host can be reached
+ *   holdVaultWatch()       keep a change notice from the old folder from reloading during the switch
+ *   releaseVaultWatch()    the switch is over (failures too). Resume the reloads that were stopped
+ *   prepareLocationSwitch()  send the current note to the folder. false if it cannot
+ *   adoptLocation(info)    load the new location and show it on screen
  *   runInBackground, showSnackbar, showErrorSnackbar
  */
 (function (root) {
@@ -57,7 +57,7 @@
 
     function showLocationError(error) {
       const appError = NT.toAppError(error, "PROTOCOL", "editor.vault");
-      // 保存先の誤りは、ホストが返した説明をそのまま見せる
+      // For a location error, show the explanation the host returned as it is
       if (
         appError.code === "HOST_UNAVAILABLE" ||
         appError.code === "HOST_TIMEOUT"
@@ -178,7 +178,7 @@
 
       const locationKey = JSON.stringify(payload);
       const confirming = pendingLocationConfirm === locationKey;
-      // 切り替え中に旧 Vault の変更通知で読み込み直さない
+      // Do not reload on a change notice from the old vault during the switch
       deps.holdVaultWatch();
       els.submit.disabled = true;
       try {

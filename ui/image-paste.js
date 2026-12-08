@@ -20,7 +20,7 @@
   function create(deps) {
     const {
       store, getEditor, getMonaco, getTabId, isReadOnly,
-      runInBackground, showSnackbar, markEntering, schedule,
+      runInBackground, showSnackbar, markEntering, schedule, reportError,
     } = deps;
     const images = NT.imageStore;
     const { IMAGE_DEFAULT_WIDTH } = images;
@@ -162,7 +162,7 @@
           model.getLineCount()
         );
 
-        // 画像は「1行の参照」として扱い、表示だけをその行の中に展開する
+        // An image is one line of reference; only its display expands inside that line
         const markerLines = prepared.map(
           (image) => `# yaml-image://${image.id}?w=${image.displayWidth}`
         );
@@ -188,7 +188,7 @@
         editor.focus();
         schedule(40);
       } catch (error) {
-        NT.reportError(NT.toAppError(error, "STORAGE_WRITE", "editor.images"), {
+        reportError(NT.toAppError(error, "STORAGE_WRITE", "editor.images"), {
           level: "warn",
         });
         showSnackbar(t("image.pasteFailed"));

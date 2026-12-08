@@ -19,7 +19,7 @@ test("a full-width colon after a key becomes ': '", () => {
 });
 
 test("a space already after the colon is kept", () => {
-  // 「定義：| 本文」と、空白の手前で打った
+  // Typed just before the space, as in "定義：| 本文"
   assert.deepEqual(colonEdit("定義： 本文", 4), { startColumn: 3, endColumn: 4, text: ":" });
 });
 
@@ -28,25 +28,25 @@ test("half-width colons are left alone", () => {
   assert.equal(typed("url: https:"), null);
 });
 
-// 設定「半角『:』も変換する」（既定オフ）。DTMER2 の sympl PR #2 から
+// The "convert half-width ':' too" setting (off by default). From sympl PR #2 by DTMER2
 test("with halfWidth, a half-width colon after a key becomes ': '", () => {
   const half = (line) => colonEdit(line, line.length + 1, { halfWidth: true });
   assert.deepEqual(half("定義:"), { startColumn: 3, endColumn: 4, text: ": " });
   assert.equal(half("- CD4:").text, ": ");
-  // 全角は今までどおり
+  // Full-width works as before
   assert.equal(half("定義：").text, ": ");
 });
 
 test("with halfWidth, colons that are already YAML or not a key stay", () => {
   const half = (line, column = line.length + 1) => colonEdit(line, column, { halfWidth: true });
-  // 後ろに空白があれば、もう YAML の区切り
+  // A trailing space means it is already a YAML separator
   assert.equal(half("定義: ", 4), null);
-  // URL の区切り
+  // URL separator
   assert.equal(half("https:"), null);
   assert.equal(half("HTTP:"), null);
   assert.equal(half("https://example.com", 7), null);
   assert.equal(half("mailto:"), null);
-  // 時刻、行の 2 つ目のコロン、コメント
+  // Time, a second colon on the line, a comment
   assert.equal(half("12:"), null);
   assert.equal(half("時刻: 12:"), null);
   assert.equal(half("# メモ:"), null);
@@ -120,11 +120,11 @@ test("quotes and backslashes in the text are escaped", () => {
 test("lines that are not 'key: description:' are left alone", () => {
   assert.equal(quoted("a:"), null);
   assert.equal(quoted("a: b"), null);
-  assert.equal(quoted("12：30："), null); // 区切りの「: 」がない
+  assert.equal(quoted("12：30："), null); // no ": " separator
   assert.equal(quoted("a: :"), null);
   assert.equal(quoted("# a: b:"), null);
   assert.equal(quoted("a: b # メモ:"), null);
-  assert.equal(quoted('"a": b:'), null); // 変換は 1 回まで
+  assert.equal(quoted('"a": b:'), null); // converts at most once
   assert.equal(quoted('"a: b":'), null);
   for (const value of ['"b"', "'b'", "|", ">", "[b]", "{b}", "&b", "*b", "!b"]) {
     assert.equal(quoted(`a: ${value}:`), null, value);

@@ -46,8 +46,8 @@ test("monacoTheme rejects a missing role instead of producing an invalid color",
   assert.throws(() => monacoTheme(() => "", { dark: false }), /--md-sys-color-/);
 });
 
-// outline は 3:1 の非テキスト用。文字（行番号・コメント）は on-surface-variant
-// で 4.5:1 を保つ
+// outline is for non-text at 3:1. Text (line numbers, comments) uses on-surface-variant
+// to keep 4.5:1
 test("monacoTheme draws text (line numbers, comments) with a text role, not outline", () => {
   const theme = monacoTheme(read, { dark: false });
   assert.equal(theme.colors["editorLineNumber.foreground"], "#3d4945");

@@ -22,7 +22,7 @@
     return t("rail.noMatch", { query: String(query).trim() });
   }
 
-  // ui/keys.js（OS ごとのキー表記）。Node のテストでは require で読む
+  // ui/keys.js (key names per OS). Node tests load it with require.
   const keys =
     typeof module === "object" && module.exports ? require("./keys.js") : root.NT.ui;
   const SHORTCUTS_PAGE = "chrome://extensions/shortcuts";

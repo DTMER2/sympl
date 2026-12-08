@@ -21,7 +21,7 @@ function fakePort() {
   };
 }
 
-// vault-client.js はモジュールの状態を持つので、テストごとに読み込み直す。
+// vault-client.js keeps module state, so reload it for each test.
 function loadClient(t) {
   const ports = [];
   const prevChrome = globalThis.chrome;
@@ -107,7 +107,7 @@ test("chunked change notification: a throwing subscriber does not stop others an
   const seen = [];
   client.onChange(() => { throw new Error("subscriber bug"); });
   client.onChange((message) => seen.push(message.event));
-  // 最初の要求でポートを作る
+  // The first request creates the port
   client.getTab("x");
   const b64 = Buffer.from(JSON.stringify({ event: "changed" })).toString("base64");
   ports[0].emit({ chunk: true, id: 999, total: 1, index: 0, b64 });
@@ -145,7 +145,7 @@ test("reconnect() sends hello on a new port and returns Result {root}", async (t
   assert.deepEqual(await reconnecting, { ok: true, value: { root: "/vault-b" } });
   assert.equal(client.getRoot(), "/vault-b");
 
-  // 古いポートの切断通知が後から来ても、新しい接続は壊れない
+  // A late disconnect notice from the old port does not break the new connection
   ports[0].drop();
   assert.equal(client.isAvailable(), true);
 });
@@ -335,6 +335,32 @@ test("every data call returns ok(data) on success", async (t) => {
     ports[0].emit({ id: ports[0].sent.at(-1).id, ok: true, data: { n: 1 } });
     assert.deepEqual(await pending, { ok: true, value: { n: 1 } });
   }
+});
+
+test("an unmatched error reply is reported at warn level", async (t) => {
+  const reports = captureReports(t);
+  const { client, ports } = loadClient(t);
+  const loading = client.getTab("x");
+  const request = ports[0].sent.at(-1);
+  // An error reply for an id with no pending request
+  ports[0].emit({ id: 99, ok: false, error: { code: "IO_ERROR", message: "読めません" } });
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].level, "warn");
+  assert.equal(reports[0].error.code, "PROTOCOL");
+  // The pending request can still resolve
+  ports[0].emit({ id: request.id, ok: true, data: { content: "" } });
+  assert.equal((await loading).ok, true);
+});
+
+test("an unmatched ok reply is not reported", async (t) => {
+  const reports = captureReports(t);
+  const { client, ports } = loadClient(t);
+  const loading = client.getTab("x");
+  const request = ports[0].sent.at(-1);
+  ports[0].emit({ id: 99, ok: true, data: {} });
+  assert.equal(reports.length, 0);
+  ports[0].emit({ id: request.id, ok: true, data: {} });
+  await loading;
 });
 
 test("a host NOT_FOUND reaches the caller as hostCode", async (t) => {

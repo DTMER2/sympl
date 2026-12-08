@@ -24,7 +24,7 @@ test("describeError returns the agreed copy for every code", () => {
   }
 });
 
-// 画像は IndexedDB にあるので、画像を消しても chrome.storage.local は空かない
+// Images live in IndexedDB, so deleting images does not free chrome.storage.local
 test("describeError quota body points at documents/tabs, not images", () => {
   assert.equal(
     feedback.describeError(new AppError("STORAGE_QUOTA", "x")).body,
@@ -127,7 +127,7 @@ test("downloadText saves the text through a temporary download link", async () =
 });
 
 test("shouldNotify surfaces save, load and Vault failures only", () => {
-  const quiet = ["editor.prefs", "editor.images"];
+  const quiet = ["editor.settings", "editor.images"];
   const yes = ["STORAGE_READ", "STORAGE_WRITE", "STORAGE_QUOTA", "HOST_UNAVAILABLE", "HOST_TIMEOUT"];
   for (const code of yes) {
     assert.equal(feedback.shouldNotify(new AppError(code, "x", { boundary: "storage" }), { level: "warn", quietBoundaries: quiet }), true, code);
@@ -137,10 +137,27 @@ test("shouldNotify surfaces save, load and Vault failures only", () => {
   }
 });
 
-test("shouldNotify stays quiet for preference and image failures and debug reports", () => {
-  const quiet = ["editor.prefs", "editor.images"];
-  assert.equal(feedback.shouldNotify(new AppError("STORAGE_QUOTA", "x", { boundary: "editor.prefs" }), { level: "warn", quietBoundaries: quiet }), false);
+test("shouldNotify stays quiet for settings and image failures and debug reports", () => {
+  const quiet = ["editor.settings", "editor.images"];
+  assert.equal(feedback.shouldNotify(new AppError("STORAGE_QUOTA", "x", { boundary: "editor.settings" }), { level: "warn", quietBoundaries: quiet }), false);
   assert.equal(feedback.shouldNotify(new AppError("STORAGE_WRITE", "x", { boundary: "editor.images" }), { level: "warn", quietBoundaries: quiet }), false);
   assert.equal(feedback.shouldNotify(new AppError("STORAGE_WRITE", "x", { boundary: "storage" }), { level: "debug" }), false);
   assert.equal(feedback.shouldNotify(null), false);
+});
+
+// A failed settings save is different from a failed note save (QUIET_BOUNDARIES in editor.js)
+test("shouldNotify quiets settings boundaries but reports note saves", () => {
+  const quietBoundaries = ["editor.settings"];
+  assert.equal(
+    feedback.shouldNotify(new AppError("STORAGE_WRITE", "x", { boundary: "editor.settings" }), { level: "warn", quietBoundaries }),
+    false
+  );
+  assert.equal(
+    feedback.shouldNotify(new AppError("STORAGE_WRITE", "x", { boundary: "editor.settings.layout" }), { level: "warn", quietBoundaries }),
+    false
+  );
+  assert.equal(
+    feedback.shouldNotify(new AppError("STORAGE_WRITE", "x", { boundary: "editor.save" }), { level: "warn", quietBoundaries }),
+    true
+  );
 });

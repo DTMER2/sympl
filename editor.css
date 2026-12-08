@@ -366,7 +366,7 @@ button {
   opacity: 1;
 }
 
-/* Chrome 標準の消すボタンは使わない（.search-clear に揃える） */
+/* Do not use Chrome's built-in clear button (align with .search-clear) */
 .search-bar input::-webkit-search-cancel-button {
   display: none;
   appearance: none;
@@ -502,7 +502,7 @@ button {
   list-style: none;
 }
 
-/* 上下の余白は行に持たせる（閉じた枝は高さ 0 まで縮むので、ul には付けない） */
+/* Vertical margins live on the rows (a closed branch shrinks to height 0, so do not put them on the ul) */
 .doc-children > li {
   flex: none;
 }
@@ -515,7 +515,7 @@ button {
   margin-bottom: var(--space-1);
 }
 
-/* タブの行: 名前のボタンと ⋮。開いているタブは行全体（⋮ の列も）を塗る */
+/* Tab row: the name button and ⋮. For the open tab the whole row (including the ⋮ column) is filled */
 .doc-tab-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -551,7 +551,7 @@ button {
   color: inherit;
 }
 
-/* 複数選択したタブ（ui/rail-drag.js）。開いているタブの塗りは残し、枠で示す */
+/* Multi-selected tabs (ui/rail-drag.js). Keep the open tab's fill and mark with an outline */
 .doc-tab-item[data-selected="true"] {
   box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-primary);
 }
@@ -575,7 +575,7 @@ button {
   height: var(--space-9);
 }
 
-/* ドラッグ中（ui/rail-drag.js）。運ぶ行は一覧から抜き、落とす位置に空きを開ける */
+/* While dragging (ui/rail-drag.js). The carried row leaves the list and a gap opens at the drop position */
 .doc-tab-item.dragging {
   position: absolute;
   opacity: 0;
@@ -590,7 +590,7 @@ button {
   opacity: 0;
 }
 
-/* ポインターに付いて動く行の複製。コンパクト幅のドロワー（z-index 40）より手前 */
+/* Copy of the row that follows the pointer. Above the compact drawer (z-index 40) */
 .rail-drag-ghost {
   position: fixed;
   z-index: 50;
@@ -604,7 +604,7 @@ button {
     var(--md-sys-elevation-2);
 }
 
-/* 複数のタブを運ぶときは、数を右上に出す */
+/* When carrying several tabs, show the count at the top right */
 .rail-drag-ghost[data-count]::before {
   position: absolute;
   top: calc(-1 * var(--space-2));
@@ -691,12 +691,12 @@ body.rail-tab-dragging * {
   cursor: pointer;
 }
 
-/* 閲覧／編集の切り替え（Android 版だけに出す）。スイッチは行の右端 */
+/* View/edit toggle (shown only in the Android build). The switch sits at the right end of the row */
 .edit-mode-toggle .settings-switch {
   margin-left: auto;
 }
 
-/* .rail-action の display: flex が hidden 属性に勝つので、明示して隠す */
+/* .rail-action's display: flex beats the hidden attribute, so hide it explicitly */
 .edit-mode-toggle[hidden] {
   display: none;
 }
@@ -741,7 +741,7 @@ body.rail-tab-dragging * {
   color: var(--md-sys-color-error);
 }
 
-/* 右下のランプ。押せない表示だけの部品（詳しくは左サイドバーの状態から開く） */
+/* Lamp at the bottom right. Display-only, not clickable (details open from the status in the left sidebar) */
 .save-status {
   display: inline-flex;
   flex: none;
@@ -867,14 +867,14 @@ body.rail-tab-dragging * {
   box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-outline-variant);
 }
 
-/* タブ検索を開いている間、虫眼鏡は × に変えず「押されている」見た目にする
-   （× は入力欄の中身を消すボタンだけにして、取り違えないようにする） */
+/* While tab search is open, the magnifier keeps a "pressed" look instead of turning into ×
+   (× is only the button that clears the field, so they are not confused) */
 #toggle-tab-search[aria-expanded="true"] {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
 
-/* ---------- 検索欄の中身を消すボタン（ui/search-clear.js） ---------- */
+/* ---------- Button that clears the search field (ui/search-clear.js) ---------- */
 
 .search-clear {
   display: inline-grid;
@@ -1211,11 +1211,11 @@ body.rail-tab-dragging * {
 }
 
 /* ---------- Save icon (ui/save-icon.js) ----------
-   本体は白黒。data-icon: sync（フォルダ）/ disk（このブラウザ）。
-   data-save: saved は右下に緑の ✓ バッジ、pending / saving は動き、
-   unsynced / error は赤の × バッジ。 */
+   The body is monochrome. data-icon: sync (folder) / disk (this browser).
+   data-save: saved shows a green ✓ badge at the bottom right, pending / saving animate,
+   unsynced / error show a red × badge. */
 
-/* 文字やほかのアイコンより目立たないよう、標準より少し小さく描く */
+/* Drawn slightly smaller than standard so it stands out less than text or other icons */
 .save-icon {
   width: calc(var(--md-sys-size-icon-small) - 2px);
   height: calc(var(--md-sys-size-icon-small) - 2px);
@@ -1226,7 +1226,7 @@ body.rail-tab-dragging * {
   height: calc(var(--md-sys-size-icon) - 6px);
 }
 
-/* 種類（同期の矢印かフロッピーか）と、バッジのあるなしで描く部分を選ぶ */
+/* Choose which parts to draw by kind (sync arrows or floppy) and by whether there is a badge */
 .save-icon-sync,
 .save-icon-disk,
 .save-icon-cut,
@@ -1245,14 +1245,14 @@ body.rail-tab-dragging * {
   display: inline;
 }
 
-/* バッジのあるときは、削った方の本体だけを出す */
+/* With a badge, show only the trimmed body */
 [data-save="saved"] > .save-icon .save-icon-plain,
 [data-save="unsynced"] > .save-icon .save-icon-plain,
 [data-save="error"] > .save-icon .save-icon-plain {
   display: none;
 }
 
-/* バッジだけに色を付ける。本体は白黒のまま */
+/* Color only the badge. The body stays monochrome */
 .save-icon-badge {
   stroke: none;
 }
@@ -1265,7 +1265,7 @@ body.rail-tab-dragging * {
   fill: var(--nt-color-status-error);
 }
 
-/* 同期中: 矢印が回る */
+/* Syncing: the arrows spin */
 .save-icon-arrows {
   transform-origin: 12px 12px;
 }
@@ -1275,7 +1275,7 @@ body.rail-tab-dragging * {
   animation: spin calc(var(--md-sys-motion-duration-long2) * 1.5) linear infinite;
 }
 
-/* 保存中: ディスクが下から塗られていく */
+/* Saving: the disk fills from the bottom */
 .save-icon-fill {
   fill: currentColor;
   fill-opacity: 0.35;
@@ -1359,7 +1359,7 @@ body.rail-tab-dragging * {
   gap: var(--space-2);
   min-width: 0;
   height: 100%;
-  /* 右側は ⋮ が重なる分を常に空けておく（出し入れで幅が変わらないように） */
+  /* Always leave room on the right for the overlapping ⋮ (so the width does not change when it appears) */
   padding: 0 var(--space-10) 0 var(--space-4);
   border: 0;
   border-radius: var(--md-sys-shape-corner-small) var(--md-sys-shape-corner-small) 0 0;
@@ -1676,7 +1676,7 @@ body.image-resizing * {
   flex: 1;
 }
 
-/* ---------- YAML のエラー（☒ 件数と、上に開く一覧） ---------- */
+/* ---------- YAML errors (☒ count and list opening upward) ---------- */
 
 .problems {
   position: relative;
@@ -1780,7 +1780,7 @@ body.image-resizing * {
   background: color-mix(in srgb, var(--md-sys-color-on-surface) calc(var(--md-sys-state-hover-opacity) * 100%), transparent);
 }
 
-/* 一覧は端で切れるので、フォーカスの枠は内側に描く */
+/* The list is clipped at the edge, so draw the focus outline inside */
 .problems-item:focus-visible {
   outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
 }
@@ -2201,7 +2201,7 @@ body.image-resizing * {
   min-width: 0;
 }
 
-/* 選択肢から選ぶ設定（Enter で「: 」を付けるか） */
+/* Setting chosen from options (whether Enter appends ": ") */
 .settings-choice {
   display: flex;
   flex-direction: column;
@@ -2254,7 +2254,7 @@ body.image-resizing * {
   line-height: var(--md-sys-typescale-prose-line-height);
 }
 
-/* 「AI と連携する」: ターミナルで打つ 1 行と、接続の確認 */
+/* "Connect with AI": the one line to run in a terminal and the connection check */
 .settings-ai-status {
   margin: 0;
   color: var(--md-sys-color-on-surface);
@@ -2594,9 +2594,9 @@ kbd {
 /* ---------- Window size classes ---------- */
 
 /* Expanded (840+): standard drawer, can be collapsed.
-   折りたたむと列の幅が 0 まで縮み、一覧は同じ時間で左へ滑って出ていく
-   （一覧の右端が列の境目に付いたまま動く）。動かすのはボタンで開け閉めしたときだけ
-   （data-rail-motion。読み込み直したときは動かさない）。 */
+   Collapsing shrinks the column to width 0 and the list slides out to the left in the same time
+   (its right edge stays glued to the column boundary). It animates only when toggled by button
+   (data-rail-motion; not after a reload). */
 @media (min-width: 840px) {
   .doc-rail {
     width: var(--nt-drawer-width);
@@ -2740,7 +2740,7 @@ kbd {
     animation: none !important;
   }
 
-  /* 動かさない代わりに、塗りを半分で止めて「保存中」を見せる */
+  /* Instead of animating, stop the fill at half to show "saving" */
   [data-save="pending"] > .save-icon .save-icon-fill,
   [data-save="saving"] > .save-icon .save-icon-fill {
     transform: scaleY(0.5);

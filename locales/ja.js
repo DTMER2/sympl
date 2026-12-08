@@ -1,20 +1,20 @@
 /*
- * 日本語の言語ファイル。画面に出る言葉はすべてここに置き、lib/i18n.js の
- * t("キー", { 名前 }) で引く。{name} は呼ぶ側が渡す値に置き換わる。
- * キーの末尾が Html のものは HTML として差し込む（<kbd> や <br> を含む）。
- * ほかの言語を足すときは、このファイルを写して locales/<言語>.js を作り、
- * NT.locales.<言語> に入れる。足りないキーは日本語で出る。
+ * Japanese language file. Every word shown on screen lives here and is looked up
+ * with t("key", { name }) from lib/i18n.js. {name} is replaced by the value the caller passes.
+ * Keys ending in Html are inserted as HTML (they contain <kbd> or <br>).
+ * To add another language, copy this file to locales/<lang>.js and put it in
+ * NT.locales.<lang>. Missing keys fall back to Japanese.
  * Classic script. Exposes NT.locales.ja.
  */
 (function (root) {
   "use strict";
 
   const ja = {
-    // 言語そのもの
+    // The language itself
     "locale.intl": "ja-JP",
     "locale.short": "ja",
 
-    // 共通のボタン
+    // Common buttons
     "common.cancel": "キャンセル",
     "common.close": "閉じる",
     "common.delete": "削除",
@@ -27,10 +27,10 @@
     "common.copy": "コピー",
     "common.copied": "コピーしました",
 
-    // 時刻
+    // Time
     "time.justNow": "たった今",
 
-    // 左のドキュメント一覧
+    // Left document list
     "rail.label": "ドキュメント一覧",
     "rail.open": "ドキュメント一覧を開く",
     "rail.close": "ドキュメント一覧を閉じる",
@@ -50,7 +50,7 @@
     "rail.devVersion": "開発版",
     "rail.version": "Sympl v{version}",
 
-    // ドキュメントとタブ
+    // Documents and tabs
     "doc.defaultTitle": "無題のドキュメント",
     "doc.rowLabel": "{title}、{count} タブ",
     "doc.tabsFor": "{title}のタブ",
@@ -81,14 +81,14 @@
     "tabs.add": "タブを追加",
     "menu.label": "操作",
 
-    // 名前の変更
+    // Renaming
     "rename.tabTitle": "タブ名を変更",
     "rename.tabLabel": "タブ名",
     "rename.docTitle": "ドキュメント名を変更",
     "rename.docLabel": "ドキュメント名",
     "rename.required": "名前を入力してください",
 
-    // 何も開いていないとき
+    // When nothing is open
     "empty.startTitle": "ノートをはじめましょう",
     "empty.startBody": "YAML 形式でメモやタスクを整理できます。ドキュメントごとに複数のタブを作れます。",
     "empty.createFirst": "最初のドキュメントを作成",
@@ -96,7 +96,7 @@
     "empty.selectBody": "左の一覧からドキュメントを選ぶか、新規で作成します。",
     "empty.createNew": "新しいドキュメント",
 
-    // エディタ
+    // Editor
     "editor.panelLabel": "YAML エディタ",
     "editor.ariaLabel": "YAML ノートのエディタ",
     "editor.loading": "エディタを読み込んでいます…",
@@ -108,7 +108,7 @@
     "app.openInTabFailed": "タブで開けませんでした。",
     "app.surfaceNoHost": "この画面では sympl-host を使えません。拡張として開いてください。",
 
-    // タブを横断した検索
+    // Search across tabs
     "search.toggle": "タブを横断して検索",
     "search.close": "タブ検索を閉じる",
     "search.inputLabel": "タブの本文を検索",
@@ -128,14 +128,14 @@
     "search.clear": "検索語を消す",
     "search.tabCount": "{title}、{count}件",
 
-    // YAML のエラー（右下の ☒ と一覧）
+    // YAML errors (the ☒ at the bottom right and the list)
     "problems.title": "YAML のエラー",
     "problems.none": "エラーはありません",
     "problems.noneLabel": "YAML のエラーはありません",
     "problems.count": "YAML のエラー {count} 件",
     "problems.line": "{line} 行目",
 
-    // 保存の状態
+    // Save state
     "save.saved": "保存済み",
     "save.pending": "未保存",
     "save.saving": "保存中…",
@@ -158,12 +158,12 @@
     "saveDetails.change": "保存先を変更",
     "saveDetails.ai": "AI と連携する",
 
-    // 別の画面で開いているとき
+    // When open in another screen
     "lock.title": "別の画面で編集中です",
     "lock.text": "ノートはサイドパネルかほかのタブで開かれています。同時に編集すると内容が上書きされるため、ここでは編集できません。",
     "lock.reload": "ここで編集する",
 
-    // 画像
+    // Images
     "image.preview": "画像プレビュー",
     "image.previewClose": "画像プレビューを閉じる",
     "image.delete": "画像を削除",
@@ -175,7 +175,7 @@
     "image.missing": "画像が見つかりません（{id}）",
     "image.pasteFailed": "画像を貼り付けられませんでした。",
 
-    // キーボードショートカット
+    // Keyboard shortcuts
     "help.title": "キーボードショートカット",
     "help.save": "今すぐ保存",
     "help.undo": "元に戻す",
@@ -197,7 +197,7 @@
     "help.redoMacNoteHtml": "<kbd data-keys=\"Mod+Y\">Mod+Y</kbd> は Chrome の履歴が開く場合があります。そのときは <kbd data-keys=\"Mod+Shift+Z\">Mod+Shift+Z</kbd> を使ってください。",
     "help.yamlNote": "文章をそのまま複数行並べると YAML エラーになります。文章は「memo: |」の下にインデントするか、「- 」のリストにしてください。",
 
-    // 設定
+    // Settings
     "settings.title": "設定",
     "settings.input": "入力",
     "settings.autoConvert": "入力の自動変換",
@@ -223,7 +223,7 @@
     "settings.aiConnectedReload": "つながりました。ノートをフォルダに移すため、画面を読み込み直します。",
     "settings.aiConnectedAt": "つながりました。ノートの保存先: {folder}",
 
-    // sympl-host につなぐとき
+    // When connecting to sympl-host
     "host.noReply": "sympl-host から返事がありません。少し待ってから、もう一度押してください。",
     "host.notFound": "sympl-host が見つかりません。上の 1 行をターミナルで実行してから、もう一度押してください。",
     "host.notRegistered": "この Sympl は sympl-host に登録されていません。次の 1 行を実行してから、もう一度押してください: {command}",
@@ -231,7 +231,7 @@
     "host.failedWith": "つながりませんでした（{message}）。",
     "host.failed": "つながりませんでした。",
 
-    // 保存先の選択
+    // Choosing the save location
     "location.title": "ノートの保存先",
     "location.intro": "ノートは 1 タブ 1 ファイルの YAML として保存されます。iCloud Drive を選ぶと、ほかの Mac や iPhone の「ファイル」から読めます。",
     "location.base": "保存先",
@@ -258,7 +258,7 @@
     "location.noIcloud": "iCloud Drive が見つかりません。システム設定で iCloud Drive をオンにすると選べます。",
     "location.fixedByEnv": "環境変数 SYMPL_VAULT で保存先が固定されているため、ここでは変更できません。",
 
-    // 画面の中のお知らせ（ui/feedback.js）
+    // On-screen notices (ui/feedback.js)
     "feedback.load.title": "保存データを読み込めませんでした",
     "feedback.load.body": "データは消えていません。ページを再読み込みしてください。直らない場合は Chrome を再起動してください。",
     "feedback.save.title": "保存できませんでした",
@@ -275,7 +275,7 @@
     "feedback.unknown.body": "ページを再読み込みしてください。",
     "notice.close": "通知を閉じる",
 
-    // フォルダとのやりとり（vault-client.js）。保存の詳細に出る
+    // Folder exchange (vault-client.js). Shown in save details
     "vault.cannotConnect": "native host に接続できません",
     "vault.hostExited": "native host が終了しました。Chrome を再読み込みしてください。",
     "vault.cannotWatch": "watch を開始できません",
@@ -294,26 +294,27 @@
     "vault.cannotReadLocation": "保存先を読み込めません",
     "vault.cannotChangeLocation": "保存先を変更できません",
     "vault.portClosed": "ポートはすでに切れています",
+    "vault.unmatchedReply": "待っている要求のないエラー応答を受け取りました",
     "vault.closed": "フォルダとの接続を閉じました",
     "vault.superseded": "再接続のため中断しました",
 
-    // そのほかの内部のエラー（記録と保存の詳細に出る）
+    // Other internal errors (shown in logs and save details)
     "error.loadOrder": "{file} を先に読み込んでください",
     "error.noStorage": "保存先がありません",
     "error.noTabsApi": "タブを開く API がありません",
     "error.imageReadAborted": "画像の読み込みが中断されました",
     "error.timeout": "{ms} ms 以内に応答がありませんでした",
 
-    // ショートカットの案内（時計画面と共通。ui/copy.js）
+    // Shortcut guidance (shared with the clock screen. ui/copy.js)
     "copy.focusLead": "{key} の直後はアドレスバーにフォーカスが入ります。この拡張は自動でページにフォーカスを戻しますが、",
     "copy.focusDefaults": "{lead}うまくいかない場合は {keys} を使ってください。キーが違う場合は {page} で確認できます。",
     "copy.focusUnassigned": "{lead}うまくいかない場合に備えて、{page} でキーを割り当ててください。",
     "copy.focusAssigned": "{lead}うまくいかない場合は {keys} を使ってください。キーは {page} で変更できます。",
 
-    // 拡張のアイコンの右クリックメニュー
+    // Right-click menu of the extension icon
     "launcher.openInTab": "タブで開く",
 
-    // YAML の書き方の誤り（lib/yaml-errors.js が js-yaml の英文からキーを選ぶ）
+    // YAML syntax mistakes (lib/yaml-errors.js picks keys from js-yaml's English messages)
     "yamlError.unknown": "YAML の書き方に誤りがあります",
     "yamlError.badIndentationMappingEntry": "インデントがずれているか、1行に「: 」が2つあります。同じ階層の行は行頭をそろえ、「: 」を含む値は \" \" で囲んでください",
     "yamlError.badIndentationSequenceEntry": "「- 」の行のインデントがずれています。同じリストの「- 」は行頭をそろえてください",

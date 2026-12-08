@@ -1,13 +1,14 @@
 /*
- * エディタの入力補助（YAML の配列・区切り線・全角コロン・引用符つきキー）。
- * 何を直すかの判断は lib/yaml-list.js と lib/yaml-colon.js が持ち、ここは
- * Monaco のキー割り当てとイベントにつなぐだけ。
+ * Editor input helpers (YAML lists, separators, full-width colons, quoted keys).
+ * lib/yaml-list.js and lib/yaml-colon.js decide what to fix; this file only
+ * wires that to Monaco key bindings and events.
  *
- * 設定の「入力の自動変換」（getSettings().autoConvert）がオフなら、「：」「ー」の
- * 変換、引用符付きキーへの変換と戻し、変換中の文字の確定をすべてしない。
- * 「半角の『:』も変換する」（halfWidthColon）がオンなら、半角の「:」も直す。
- * 日本語のキーを確定した直後の Enter で「: 」を足すか（enterColon）の判断は
- * lib/yaml-key-enter.js。
+ * When auto-convert in settings (getSettings().autoConvert) is off, nothing is
+ * converted: no "：" or "ー" conversion, no quoting or unquoting of keys, and
+ * no committing of composing text. When "convert half-width ':' too"
+ * (halfWidthColon) is on, half-width ":" is fixed as well.
+ * Whether Enter right after committing a Japanese key adds ": " (enterColon)
+ * is decided by lib/yaml-key-enter.js.
  *
  * Classic script, after lib/yaml-list.js, lib/yaml-colon.js, lib/yaml-key-enter.js
  * and lib/settings.js.
@@ -26,14 +27,16 @@
     installYamlColonAssist();
     installKeyEnter();
 
-    // ⌘S は handleGlobalKeydown、行の移動・複製（⌥↑↓ / ⌥⇧↑↓）は Monaco の標準の
-    // キー割り当てが受け持つ。ここでは YAML の配列の入力補助だけを足す
+    // ⌘S is handled by handleGlobalKeydown, and line move/duplicate
+    // (⌥↑↓ / ⌥⇧↑↓) by Monaco's standard key bindings. This adds only the
+    // YAML list input helpers.
     function installYamlListKeys() {
       const { KeyCode } = monaco;
 
-      // 空の配列項目（"- " だけの行）で Backspace / Enter を押すと、配列を抜けて
-      // 1 段上へ戻る。インデントだけの空行で Enter を押したときも、改行せずに
-      // その行のまま 1 段浅くする。行き先は lib/yaml-list.js が決める
+      // Backspace / Enter on an empty list item (a line with only "- ") leaves
+      // the list and goes one level up. Enter on a blank line with only
+      // indentation also stays on the line and outdents it by one level.
+      // lib/yaml-list.js decides the result.
       const onEmptyItem = editor.createContextKey("ntEmptyYamlItem", false);
       const onBlankIndent = editor.createContextKey("ntBlankIndentLine", false);
       const updateEmptyItem = () => {
@@ -85,8 +88,9 @@
         `ntBlankIndentLine && ${when}`
       );
 
-      // ⌘J / Ctrl+J: 区切り線（---）を入れる。空行（空白だけの行も）はその行を
-      // --- に置き換え、それ以外の行はその下に --- を入れて、次の行へ進む
+      // ⌘J / Ctrl+J: insert a separator (---). On a blank line (or one with
+      // only spaces) replace the line with ---; on any other line insert ---
+      // below it and move to the next line.
       editor.addCommand(
         monaco.KeyMod.CtrlCmd | KeyCode.KeyJ,
         insertSeparator,
@@ -114,16 +118,17 @@
       editor.revealLine(next);
     }
 
-    // キーのあとに打った全角の「：」を、YAML の区切りの「: 」に直す
-    // （どの「：」を直すかは lib/yaml-colon.js）
+    // Fix a full-width "：" typed after a key into the YAML separator ": "
+    // (lib/yaml-colon.js decides which "：" to fix)
     function installYamlColonAssist() {
       let composing = false;
       let converting = false;
-      // 直前の自動変換の跡。直後に打った空白 1 つを吸収するのに使う
+      // Trace of the last auto-conversion. Used to absorb one space typed right after it
       let lastConversion = null;
-      // その場で確定させた文字と、その変換の跡。同時に押したキー（「ー」と「＾」）が
-      // あると、日本語入力が確定済みの文字をもう一度変換中の文字として入れ直す
-      // ことがある（「- ー＾」）。その重なりを 1 文字消すのに使う
+      // The character committed in place and the trace of that conversion. With
+      // keys pressed together ("ー" and "＾"), the IME sometimes reinserts an
+      // already committed character as composing text ("- ー＾"). Used to delete
+      // the duplicate character.
       let forced = null;
       let echo = null;
       const ECHO_WINDOW_MS = 300;
@@ -151,7 +156,7 @@
         const caret = edit.startColumn + edit.text.length;
         converting = true;
         try {
-          // 打った文字とは別の取り消し単位にして、⌘Z 1 回で打った文字に戻せるようにする
+          // Make it a separate undo unit so one ⌘Z restores the typed character
           editor.pushUndoStop();
           editor.executeEdits(
             "yaml-colon",
@@ -168,7 +173,7 @@
           echo = forcedChar
             ? { model, lineNumber, column: caret, char: forcedChar, at: performance.now(), seen: false }
             : null;
-          // 変換が空白を足したときだけ、続けて打つ空白を吸収する
+          // Only when the conversion added a space, absorb a space typed next
           lastConversion = edit.text.endsWith(" ")
             ? { model, lineNumber, column: caret, versionId: model.getVersionId() }
             : null;
@@ -177,9 +182,9 @@
         }
       };
 
-      // 「- 」「: 」と空白まで打つ癖があると、変換で入った空白と二重になる
-      // （日本語入力のままだと全角空白が入り、YAML として読めない）。変換の直後に
-      // 打った空白 1 つだけは入れない
+      // Typing a space after "- " or ": " out of habit doubles the space the
+      // conversion added (with the IME on it is a full-width space, which YAML
+      // cannot read). Drop exactly one space typed right after a conversion.
       const absorbSpace = () => {
         const mark = lastConversion;
         lastConversion = null;
@@ -205,8 +210,8 @@
         return true;
       };
 
-      // 変換中にモデルを書き換えると IME の確定と二重に入力されるため、
-      // 確定してから直す
+      // Rewriting the model during composition doubles the text with the IME
+      // commit, so fix it only after the commit
       editor.onDidCompositionStart(() => {
         composing = true;
       });
@@ -225,8 +230,9 @@
         convert();
       });
 
-      // 変換の直後に、確定済みの文字が入れ直されていたら（「- ー＾」）、重なった
-      // 1 文字を消す（「- ＾」）。押した「＾」は残す
+      // If a committed character was reinserted right after the conversion
+      // ("- ー＾"), delete the duplicate character ("- ＾"). Keep the "＾" that
+      // was pressed.
       function dropEcho() {
         const mark = echo;
         if (!mark?.seen) return false;
@@ -248,13 +254,15 @@
         return true;
       }
 
-      // 日本語入力では「：」「ー」が変換中のまま残り、確定するまで直せない。変換中の
-      // 文字がそれ 1 文字だけで、確定すれば直る位置なら、その場で確定させる。
-      // ブラウザには確定させる命令がないので、入力欄のフォーカスを一瞬外す（Chrome は
-      // フォーカスが外れると変換中の文字を確定する）。かなを変換せずに打った
-      // 「ていぎ：」は、ひらがなのまま確定してしまうので触らない
-      // Monaco が入力欄でイベントを止めることがあるので、外側で先に（capture で）受ける。
-      // getDomNode() はモデルが入る前は null なので、常にある外枠に付ける
+      // With the IME, "：" and "ー" stay composing and cannot be fixed until
+      // committed. When the composing text is exactly that one character and
+      // committing it would let the fix apply, commit it in place. Browsers have
+      // no commit command, so blur the input for a moment (Chrome commits
+      // composing text on blur). Do not touch "ていぎ：" typed without
+      // converting kana: it would commit as hiragana.
+      // Monaco sometimes stops events in the input, so listen first on the
+      // outside (capture). getDomNode() is null before a model is set, so attach
+      // to the container that always exists.
       editor.getContainerDomNode().addEventListener(
         "compositionupdate",
         (event) => {
@@ -263,7 +271,7 @@
           const data = event.data ?? "";
           const recentEcho = echo && !echo.seen && performance.now() - echo.at < ECHO_WINDOW_MS;
           if (recentEcho && data.length > 1 && data.startsWith(echo.char)) {
-            // 入れ直された「ー＾」も確定させ、確定したら dropEcho で重なりを消す
+            // Also commit the reinserted "ー＾"; after the commit dropEcho removes the duplicate
             echo.seen = true;
           } else {
             if (!TRIGGERS.has(data) || !wouldConvert(data)) return;
@@ -284,23 +292,25 @@
         if (!model || !position) return false;
         const { lineNumber, column } = position;
         const line = model.getLineContent(lineNumber);
-        // 変換中の文字がもうモデルに入っていれば、カーソルはその直後にある
+        // If the composing character is already in the model, the cursor is right after it
         const inModel = line[column - 2] === char;
         const typed = inModel ? line : line.slice(0, column - 1) + char + line.slice(column - 1);
         const after = inModel ? column : column + 1;
         if (editFor(typed, after)) return true;
-        // 「a: b：」の行末の「：」は文字を変えないが、確定しておかないと、Enter の
-        // 1 回目が日本語入力の確定に使われて、キーにまとめる変換が効かない
+        // The trailing "：" of "a: b：" changes no characters, but unless it is
+        // committed, the first Enter only commits the IME text and the
+        // key-bound conversion does not run
         return char === "：" && !typed.slice(after - 1).trim() && Boolean(NT.yamlColon.quoteKeyEdit(typed));
       }
 
       installQuoteKey();
     }
 
-    // 日本語のキーを確定した直後（ENTER_WINDOW_MS 以内）の Enter で、改行の代わりに
-    // 「: 」を足す。確定の Enter とそのあとの Enter は別のイベントなので、確定を
-    // capture で見ておき（日本語入力のキーは止めない）、次の Enter だけを受ける。
-    // 足すのは別の取り消し単位で、⌘Z 1 回で「: 」だけ消える
+    // Enter right after committing a Japanese key (within ENTER_WINDOW_MS)
+    // adds ": " instead of a newline. The Enter that commits and the Enter after
+    // it are separate events, so watch the commit in capture (without stopping
+    // the IME's keys) and take only the next Enter. The text is added as its own
+    // undo unit, so one ⌘Z removes just ": ".
     function installKeyEnter() {
       const ENTER_WINDOW_MS = 2000;
       const container = editor.getContainerDomNode();
@@ -335,7 +345,7 @@
         const { lineNumber, column } = position;
         const prefix = model.getLineContent(lineNumber);
         const start = { model, lineNumber, column, prefix, confirmed: false, text: "" };
-        // 行末で、前が字下げと「- 」だけのときに打ち始めたものだけ
+        // Only when typing started at the end of a line whose prefix is indentation plus "- "
         if (column === prefix.length + 1 && at(start)) composition = start;
       });
 
@@ -355,7 +365,7 @@
             disarm();
             return;
           }
-          // ほかのコマンドがこの Enter を受けても、次の Enter はふつうの改行に戻す
+          // Even if another command takes this Enter, the next Enter goes back to a plain newline
           setTimeout(() => {
             if (pending === mark) disarm();
           }, 0);
@@ -423,10 +433,12 @@
       );
     }
 
-    // 「a: b」に子は付けられない（YAML ではキーの値は文字か子のどちらか）。行末に
-    // もう 1 つコロンを打って Enter を押したら、行全体を 1 つのキー「"a: b":」にして、
-    // 次の行を子の字下げにする。⌘Z 1 回目でキーの変換だけ、2 回目で改行も戻る。
-    // そのキーの末尾の「:」を Backspace で消したら、引用符も外して「a: b」に戻す
+    // "a: b" cannot have children (in YAML a key's value is either text or
+    // children). Typing one more colon at the end of the line and pressing
+    // Enter turns the whole line into one key, '"a: b":', and indents the next
+    // line for children. The first ⌘Z undoes only the key conversion, the
+    // second also the newline. Backspace on the key's trailing ":" removes the
+    // quotes too and returns to "a: b".
     function installQuoteKey() {
       const onQuoteKey = editor.createContextKey("ntQuoteKeyLine", false);
       const onUnquoteKey = editor.createContextKey("ntUnquoteKeyLine", false);
@@ -449,7 +461,7 @@
       editor.onDidChangeCursorSelection(update);
       editor.onDidChangeModelContent(update);
       editor.onDidChangeModel(update);
-      // 設定の画面から戻ったとき（自動変換を切り替えたあと）に読み直す
+      // Re-read when coming back from the settings screen (after toggling auto-convert)
       editor.onDidFocusEditorText(update);
 
       editor.addCommand(

@@ -91,7 +91,7 @@ test("highlightPlan: only the active tab, selected last, capped", () => {
     [[2, "tab-search-match"], [3, "tab-search-match-current"]]
   );
   assert.deepEqual(ts.highlightPlan(matches, undefined, "b"), []);
-  // 選択が別タブなら選択の強調は付かない
+  // If the selection is in another tab, no selection highlight is added
   assert.equal(ts.highlightPlan(matches, matches[0], "c").length, 2);
   const many = Array.from({ length: 5 }, (_, i) => ({ tabId: "a", line: i + 1, column: 1, length: 1 }));
   const capped = ts.highlightPlan(many, many[4], "a", 2);

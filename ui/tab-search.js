@@ -38,9 +38,9 @@
 
   const NT = (root.NT = root.NT || {});
   const logic = NT.tabSearch;
-  // ⌘ / Ctrl / Alt を押していない（Shift は問わない）
+  // ⌘ / Ctrl / Alt not held (Shift does not matter)
   const noAltMod = (event) => ["", "Shift"].includes(NT.ui.modifiers(event));
-  // 押しただけでは文字の入力に戻さないキー
+  // Keys that alone do not go back to text input
   const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Enter", "Escape", "ArrowUp", "ArrowDown", "Tab"]);
 
   function create(deps) {
@@ -74,9 +74,9 @@
     let tabSearchRenderedTabs = null;
     let tabSearchRenderedPage = null;
     let tabSearchDecorations = null;
-    // ↑↓ で結果を選んでいる（← → で結果のタブを替える）
+    // Choosing a result with ↑↓ (← → change the result tab)
     let browsing = false;
-    // 一覧に隠れる高さぶん、1 行目の上に足す空き（{ id, height }）
+    // Empty space added above line 1, as tall as the list covers ({ id, height })
     let topSpace = null;
 
     function setBrowsing(on) {
@@ -246,7 +246,7 @@
       button.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
 
-    // 結果のタブを 1 つ替え、そのタブの最初の一致へ飛ぶ（↑↓ と同じくすぐ飛ぶ）
+    // Change the result tab by one and jump to its first match (immediately, like ↑↓)
     function stepTabSearchResultTab(direction) {
       const groups = tabSearchSnapshot?.groups ?? [];
       if (groups.length < 2) return false;
@@ -316,8 +316,8 @@
       tabSearchDecorations.set(decorations);
     }
 
-    // 一致へ飛び、一覧は開いたままにする（↑↓・Enter・結果のクリック）。
-    // 検索欄にいれば結果を選んでいる状態に入り、続けて ← → や ↑↓ が使える
+    // Jump to a match and keep the list open (↑↓, Enter, a click on a result).
+    // From the search box this enters the choosing state, so ← → and ↑↓ work next
     function browseTo(index) {
       selectTabSearchMatch(index, { keepPanelOpen: true });
       if (tabSearchIndex >= 0 && document.activeElement === els.tabSearchInput) setBrowsing(true);
@@ -329,7 +329,7 @@
       const total = tabSearchMatches.length;
       if (!total) return;
       const index = logic.stepIndex(tabSearchIndex, total, direction);
-      // Enter と前後のボタンは、閉じた一覧を開かない
+      // Enter and the prev/next buttons do not open a closed list
       if (open || tabSearchPanelOpen) browseTo(index);
       else selectTabSearchMatch(index);
     }
@@ -358,7 +358,7 @@
       }
     }
 
-    // 一覧がエディタの上端から隠している高さ（一覧を閉じていれば 0）
+    // Height the list hides from the editor's top (0 when the list is closed)
     function coveredHeight() {
       const editor = deps.getEditor();
       if (!editor || els.tabSearchPanel.hidden || els.tabSearch.inert) return 0;
@@ -367,9 +367,10 @@
       return Math.max(0, Math.round(els.tabSearchPanel.getBoundingClientRect().bottom - top));
     }
 
-    // 1 行目の上の空きを、一覧に隠れる高さに合わせる。足した・減らした高さだけ
-    // スクロール位置も動かすので、画面の文字は動かない。空きが画面に見えて
-    // いるあいだは減らさない（減らすと文字が上へ動く）。見えなくなったら減らす
+    // Fit the space above line 1 to the height the list covers. Moving the
+    // scroll by the same added or removed height keeps the text on screen still.
+    // Do not shrink it while the space is visible (that moves text up); shrink
+    // it once it is out of sight
     function syncTopSpace() {
       const editor = deps.getEditor();
       if (!editor?.getModel()) return;
@@ -393,7 +394,7 @@
       editor.setScrollTop(editor.getScrollTop() + want - have);
     }
 
-    // 一致を、一覧に隠れていない部分の中ほどに出す
+    // Show the match in the middle of the part the list does not cover
     function revealBelowPanel(range) {
       const editor = deps.getEditor();
       syncTopSpace();
@@ -402,7 +403,7 @@
         editor.revealRangeInCenter(range);
         return;
       }
-      // 横方向（長い行）は Monaco に任せ、縦だけ一覧の下に合わせる
+      // Leave the horizontal (long lines) to Monaco; fit only the vertical below the list
       editor.revealRangeInCenterIfOutsideViewport(range, 1);
       const { height } = editor.getLayoutInfo();
       const lineHeight = editor.getOption(deps.getMonaco().editor.EditorOption.lineHeight);
@@ -422,19 +423,19 @@
       }
     }
 
-    // エディタができたあとに呼ぶ。強調の入れ物と、カーソル移動の監視をつなぐ
+    // Call after the editor exists. Wires the highlight container and the cursor watch
     function attachEditor() {
       const editor = deps.getEditor();
       tabSearchDecorations = editor.createDecorationsCollection();
       editor.onDidChangeModel(renderTabSearchHighlights);
-      // タブを替えると空きはエディタから消える。新しいタブで足し直す
+      // Changing the tab drops the space from the editor. Add it again for the new tab
       editor.onDidChangeModel(() => {
         topSpace = null;
         syncTopSpace();
       });
-      // 一覧を開閉した・結果の数で高さが変わったら、空きを合わせ直す
+      // When the list opens or closes or its height changes with the result count, refit the space
       new ResizeObserver(() => syncTopSpace()).observe(els.tabSearchPanel);
-      // 見えていたので残した空きは、スクロールして見えなくなったら減らす
+      // The space kept because it was visible shrinks once scrolling hides it
       editor.onDidScrollChange(({ scrollTopChanged }) => {
         if (scrollTopChanged && topSpace && topSpace.height > coveredHeight()) syncTopSpace();
       });
@@ -469,7 +470,7 @@
       els.tabSearchInput.addEventListener("click", () => {
         if (!tabSearchPanelOpen) setTabSearchPanelOpen(true);
       });
-      // 検索欄をクリックした・日本語入力を始めた・欄を離れたら、文字の入力に戻る
+      // A click in the search box, starting the IME, or leaving the box goes back to text input
       els.tabSearchInput.addEventListener("pointerdown", () => setBrowsing(false));
       els.tabSearchInput.addEventListener("compositionstart", () => setBrowsing(false));
       els.tabSearchInput.addEventListener("blur", () => setBrowsing(false));
@@ -540,18 +541,18 @@
           plain &&
           ((browsing && onInput) || onResult)
         ) {
-          // 結果を選んでいるあいだ（と、結果の行にいるとき）は、← → で結果のタブを替える
+          // While choosing a result (or on a result row), ← → change the result tab
           event.preventDefault();
           stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1);
         } else if (browsing && onInput && !MODIFIER_KEYS.has(event.key)) {
-          // 文字・Backspace・Shift+← などは、文字の入力に戻してそのまま効かせる
+          // Text, Backspace, Shift+← and so on go back to text input and work as usual
           setBrowsing(false);
         }
       });
     }
 
-    // ⌘F / Ctrl+F は Monaco の検索ではなく、ヘッダーのタブ検索を開く。
-    // 検索の中で押したら閉じてエディタに戻る
+    // ⌘F / Ctrl+F opens the header tab search, not Monaco's search.
+    // Pressed inside the search, it closes it and returns to the editor
     function handleFindShortcut(event) {
       if (event.defaultPrevented || event.isComposing) return;
       if (NT.ui.modifiers(event) !== "Mod") return;

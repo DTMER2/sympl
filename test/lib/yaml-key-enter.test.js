@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const yaml = require("../../vendor/js-yaml/js-yaml.min.js");
 const { keySeparator, isBlockEntry, siblingIsKey, separatorFor } = require("../../lib/yaml-key-enter.js");
 
-// text の最後の行に committed を確定した、として判定する
+// Decide as if committed were confirmed on the last line of text
 function decide(mode, text) {
   const lines = text.split("\n");
   const lineIndex = lines.length - 1;
@@ -17,9 +17,9 @@ test("keySeparator: a Japanese label on a blank line or list item", () => {
   assert.equal(keySeparator("", "年齢"), ": ");
   assert.equal(keySeparator("  - ", "名前"), ": ");
   assert.equal(keySeparator("", "CT所見"), ": ");
-  assert.equal(keySeparator("", "age"), null); // 日本語を含まない
-  assert.equal(keySeparator("", "りんご、みかん"), null); // 句読点は文
-  assert.equal(keySeparator("a: ", "名前"), null); // 前に文字がある
+  assert.equal(keySeparator("", "age"), null); // no Japanese
+  assert.equal(keySeparator("", "りんご、みかん"), null); // punctuation means prose
+  assert.equal(keySeparator("a: ", "名前"), null); // there is text before it
 });
 
 test("isBlockEntry: only where the line can be a block key", () => {
@@ -31,13 +31,13 @@ test("isBlockEntry: only where the line can be a block key", () => {
 
 test("siblingIsKey: looks at the previous line of the same depth", () => {
   const lines = ["人:", "  名前: 太郎", "  趣味:", "    - 釣り", "  ", "- 名前: 花子", "  ", "果物:", "  - りんご", "  "];
-  assert.equal(siblingIsKey(lines, 4, 2), true); // 名前 / 趣味 の並び（子の配列は飛ばす）
-  assert.equal(siblingIsKey(lines, 6, 2), true); // 「- 名前:」のキーの並び
-  assert.equal(siblingIsKey(lines, 6, 0), false); // 配列の項目の並び
-  assert.equal(siblingIsKey(lines, 9, 2), false); // 「- りんご」の並び
-  assert.equal(siblingIsKey(["果物:", "  "], 1, 2), false); // 最初の子
-  assert.equal(siblingIsKey([""], 0, 0), false); // 文書の 1 行目
-  assert.equal(siblingIsKey(["# メモ", "名前: a", "", "年齢"], 3, 0), true); // 空行とコメントは飛ばす
+  assert.equal(siblingIsKey(lines, 4, 2), true); // the 名前 / 趣味 sequence (child arrays are skipped)
+  assert.equal(siblingIsKey(lines, 6, 2), true); // the key sequence of "- 名前:"
+  assert.equal(siblingIsKey(lines, 6, 0), false); // after a list item
+  assert.equal(siblingIsKey(lines, 9, 2), false); // after "- りんご"
+  assert.equal(siblingIsKey(["果物:", "  "], 1, 2), false); // the first child
+  assert.equal(siblingIsKey([""], 0, 0), false); // the first line of the document
+  assert.equal(siblingIsKey(["# メモ", "名前: a", "", "年齢"], 3, 0), true); // blank lines and comments are skipped
 });
 
 test("keys mode: adds ': ' where keys line up, not in lists or on the first line", () => {
@@ -47,7 +47,7 @@ test("keys mode: adds ': ' where keys line up, not in lists or on the first line
   assert.equal(decide("keys", "- 名前: 太郎\n- 年齢"), null);
   assert.equal(decide("keys", "果物:\n  りんご"), null);
   assert.equal(decide("keys", "年齢"), null);
-  assert.equal(decide("keys", "メモ: |\n  名前: 太郎\n  年齢"), null); // 複数行の文字の中
+  assert.equal(decide("keys", "メモ: |\n  名前: 太郎\n  年齢"), null); // inside a multi-line string
 });
 
 test("always mode: every blank line and list item that can take a key", () => {

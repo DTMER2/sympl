@@ -11,6 +11,8 @@ class FakeElement {
     this.listeners = {};
     this.style = {};
     this.className = "";
+    this.hidden = false;
+    this.dataset = {};
     this._text = "";
     this.focused = false;
   }
@@ -26,8 +28,17 @@ class FakeElement {
 
   append(...nodes) {
     for (const node of nodes) {
+      // Like the real DOM, moving a DocumentFragment moves only its contents
+      if (node instanceof FakeElement && node.tagName === "#FRAGMENT") {
+        const children = [...node.children];
+        node.children = [];
+        this.append(...children);
+        continue;
+      }
       const child =
         typeof node === "string" ? Object.assign(new FakeElement("#text", this.ownerDocument), { _text: node }) : node;
+      // Like the real DOM, an element under another parent is removed from it before being appended
+      if (child.parentNode) child.remove();
       child.parentNode = this;
       this.children.push(child);
     }
@@ -61,8 +72,19 @@ class FakeElement {
     (this.listeners[type] ||= []).push(handler);
   }
 
-  dispatch(type) {
-    for (const handler of this.listeners[type] || []) handler({ type, target: this });
+  dispatch(type, init = {}) {
+    const event = {
+      type,
+      target: this,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {},
+      ...init,
+    };
+    for (const handler of this.listeners[type] || []) handler(event);
+    return event;
   }
 
   click() {
@@ -72,6 +94,101 @@ class FakeElement {
 
   focus() {
     this.focused = true;
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+
+  /** Simple selectors only: a tag name ("button") or a class (".item"). */
+  matches(selector) {
+    if (selector.startsWith(".")) return this.className.split(/\s+/).includes(selector.slice(1));
+    return this.tagName === selector.toUpperCase();
+  }
+
+  closest(selector) {
+    for (let node = this; node; node = node.parentNode) {
+      if (node.matches?.(selector)) return node;
+    }
+    return null;
+  }
+
+  get classList() {
+    const self = this;
+    const names = () => self.className.split(/\s+/).filter(Boolean);
+    return {
+      contains: (name) => names().includes(name),
+      add(...added) {
+        const next = new Set(names());
+        for (const name of added) next.add(name);
+        self.className = [...next].join(" ");
+      },
+      remove(...removed) {
+        const next = new Set(names());
+        for (const name of removed) next.delete(name);
+        self.className = [...next].join(" ");
+      },
+    };
+  }
+
+  /** Element children only (text nodes have the tag name #text). */
+  elementChildren() {
+    return this.children.filter((child) => child.tagName !== "#TEXT");
+  }
+
+  get firstChild() {
+    return this.children[0] ?? null;
+  }
+
+  get lastElementChild() {
+    return this.elementChildren().at(-1) ?? null;
+  }
+
+  get parentElement() {
+    return this.parentNode;
+  }
+
+  get nextElementSibling() {
+    const siblings = this.parentNode?.elementChildren() ?? [];
+    const index = siblings.indexOf(this);
+    return index < 0 ? null : (siblings[index + 1] ?? null);
+  }
+
+  get previousElementSibling() {
+    const siblings = this.parentNode?.elementChildren() ?? [];
+    const index = siblings.indexOf(this);
+    return index <= 0 ? null : (siblings[index - 1] ?? null);
+  }
+
+  insertBefore(node, reference) {
+    node.remove();
+    const index = reference ? this.children.indexOf(reference) : -1;
+    if (index < 0) this.children.push(node);
+    else this.children.splice(index, 0, node);
+    node.parentNode = this;
+    return node;
+  }
+
+  /** Set `.rect` in a test to give the element a size and position. */
+  getBoundingClientRect() {
+    return this.rect ?? { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  }
+
+  setPointerCapture(pointerId) {
+    this.pointerCapture = pointerId;
+  }
+
+  releasePointerCapture(pointerId) {
+    if (this.pointerCapture === pointerId) this.pointerCapture = null;
+  }
+
+  querySelector(selector) {
+    return this.all().find((node) => node !== this && node.matches(selector)) || null;
+  }
+
+  querySelectorAll(selector) {
+    return this.all().filter((node) => node !== this && node.matches(selector));
+  }
+
+  contains(node) {
+    return this.all().includes(node);
   }
 
   attachShadow() {
@@ -91,13 +208,58 @@ class FakeElement {
 
 function createDocument() {
   const doc = {
+    listeners: {},
     createElement: (tag) => new FakeElement(tag, doc),
     createElementNS: (_ns, tag) => new FakeElement(tag, doc),
+    createDocumentFragment: () => new FakeElement("#fragment", doc),
+    getElementById: (id) => doc.documentElement.all().find((node) => node.id === id) || null,
+    addEventListener(type, handler) {
+      (doc.listeners[type] ||= []).push(handler);
+    },
+    dispatch(type, init = {}) {
+      const event = {
+        type,
+        target: doc,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        ...init,
+      };
+      for (const handler of doc.listeners[type] || []) handler(event);
+      return event;
+    },
   };
   doc.documentElement = new FakeElement("html", doc);
   doc.body = new FakeElement("body", doc);
   doc.documentElement.append(doc.body);
+  doc.activeElement = doc.body;
+  doc.defaultView = createEventTarget();
   return doc;
+}
+
+/** A window-like target for code that listens on `document.defaultView`. */
+function createEventTarget() {
+  return {
+    listeners: {},
+    addEventListener(type, handler) {
+      (this.listeners[type] ||= []).push(handler);
+    },
+    dispatch(type, init = {}) {
+      const event = {
+        type,
+        target: this,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {},
+        ...init,
+      };
+      for (const handler of this.listeners[type] || []) handler(event);
+      return event;
+    },
+  };
 }
 
 /** Installs a fake NT error API (Task A1 interface) and records reportError calls. */

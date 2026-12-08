@@ -1,11 +1,11 @@
 /* Chrome Native Messaging client for the Sympl vault.
- * 公開の async 関数はすべて Result（{ ok:true, value } / { ok:false, error }）を返し、投げない。
- * error は AppError（HOST_UNAVAILABLE / HOST_TIMEOUT / PROTOCOL）。host が返した元のコード
- * （NOT_FOUND / CONFLICT など）は error.hostCode に残る。
+ * Every public async function returns a Result ({ ok:true, value } / { ok:false, error }) and never throws.
+ * error is an AppError (HOST_UNAVAILABLE / HOST_TIMEOUT / PROTOCOL). The original code returned by the host
+ * (NOT_FOUND / CONFLICT, etc.) is kept in error.hostCode.
  *   init() -> ok({ root, info })   load / save / importState / getTab / getImage /
- *   saveImage / listImages / getLocation / setLocation -> ok(host の data)
+ *   saveImage / listImages / getLocation / setLocation -> ok(host data)
  *   reconnect() -> ok({ root })
- * onChange / onStatus / isSuperseded / isAvailable / getRoot / disconnect は同期で、Result ではない。 */
+ * onChange / onStatus / isSuperseded / isAvailable / getRoot / disconnect are synchronous and not Results. */
 "use strict";
 
 (() => {
@@ -44,8 +44,8 @@
     });
   }
 
-  // 購読者の呼び出しはここだけで行う。1 つが例外を投げても他は呼ばれ、
-  // 例外は reportError に渡る。
+  // Subscribers are called only here. If one throws, the others are still called
+  // and the exception goes to reportError.
   function safeEmit(handlers, payload, boundary) {
     for (const handler of [...handlers]) {
       try {
@@ -70,8 +70,8 @@
     return true;
   }
 
-  // superseded: 利用者の再接続でポートを捨てたために中断した要求。
-  // 失敗ではなく、呼び出し側は再接続のあとにやり直せばよい（isSuperseded で判別）
+  // superseded: requests aborted because the user's reconnect dropped the port.
+  // Not a failure; the caller can retry after reconnecting (detect with isSuperseded)
   function rejectAll(message, { superseded = false } = {}) {
     for (const id of [...pending.keys()]) {
       const error = hostError(ErrorCode.HOST_UNAVAILABLE, message);
@@ -100,7 +100,7 @@
     port = next;
     next.onMessage.addListener(handleMessage);
     next.onDisconnect.addListener(() => {
-      // 再接続で捨てた古いポートの通知は無視する
+      // Ignore notifications from an old port dropped by a reconnect
       if (port !== next) return;
       const lastError = chrome.runtime.lastError;
       const message =
@@ -113,9 +113,9 @@
       emitStatus();
     });
 
-    // 接続直後は hello だけを送る。Vault へのアクセス（watch の開始）は
-    // hello の後に行い、初回の Documents アクセス待ちで hello が
-    // タイムアウトしないようにする。
+    // Right after connecting, send only hello. Vault access (starting the watch) is
+    // done after hello so that hello does not time out waiting for the first
+    // Documents access.
     return next;
   }
 
@@ -125,11 +125,11 @@
     try {
       active.postMessage({ id: nextId++, op: "watch" });
     } catch (error) {
-      // 次の保存・読み込みのときにもう一度試す
+      // Try again on the next save or load
       watchedPorts.delete(active);
       reportError(hostError(ErrorCode.HOST_UNAVAILABLE, t("vault.cannotWatch"), error), {
         boundary: `${BOUNDARY}.watch`,
-        // 診断用。保存・読み込みは動くので、利用者には知らせない
+        // For diagnostics. Saving and loading still work, so the user is not notified
         level: "debug",
       });
     }
@@ -146,7 +146,7 @@
 
   function protocolFailure(id, message, cause) {
     const error = hostError(ErrorCode.PROTOCOL, message, cause);
-    // 待っている要求がなければ（変更通知など）、報告だけ残す
+    // If no request is waiting (e.g. a change notification), only record the report
     if (!settle(id, { error })) {
       reportError(error, { boundary: BOUNDARY, level: "warn" });
     }
@@ -157,7 +157,14 @@
       safeEmit(changeHandlers, message, `${BOUNDARY}.change`);
       return;
     }
-    settle(message.id, { value: message });
+    // An error reply with no waiting request (a response to one already settled by a reconnect, etc.)
+    // is only recorded. It is not shown on screen.
+    if (!settle(message.id, { value: message }) && message.ok === false) {
+      reportError(hostError(ErrorCode.PROTOCOL, t("vault.unmatchedReply"), message.error), {
+        boundary: BOUNDARY,
+        level: "warn",
+      });
+    }
   }
 
   function completeChunked(id) {
@@ -168,7 +175,7 @@
     const parts = [];
     for (let i = 0; i < entry.total; i += 1) {
       const part = entry.parts[i];
-      if (!part) return; // まだ届いていない断片がある
+      if (!part) return; // a fragment has not arrived yet
       parts.push(part);
       length += part.length;
     }
@@ -252,7 +259,7 @@
     });
   }
 
-  // host の { ok:false, error } 応答を AppError にする
+  // Turn the host's { ok:false, error } reply into an AppError
   function responseError(result, fallbackMessage) {
     if (result && result.ok === false && result.error) {
       return toAppError(result, ErrorCode.PROTOCOL, BOUNDARY);
@@ -411,7 +418,7 @@
     }
   }
 
-  // 設定画面用。保存先の種類（icloud / documents / custom）と root を返す。
+  // For the settings screen. Returns the save-location kind (icloud / documents / custom) and root.
   async function getLocation() {
     try {
       const result = await request("getLocation", {}, 10000);
@@ -427,8 +434,8 @@
     }
   }
 
-  // base: icloud | documents | custom。custom のときは path を使う。
-  // 既にノートがある保存先へは confirm: true を付けたときだけ切り替える。
+  // base: icloud | documents | custom. For custom, path is used.
+  // Switch to a location that already has notes only when confirm: true is passed.
   async function setLocation(location) {
     try {
       const result = await request("setLocation", location, 30000);
@@ -458,7 +465,7 @@
     return () => statusHandlers.delete(handler);
   }
 
-  // ポートを閉じる。待っている要求は HOST_UNAVAILABLE で reject する。
+  // Close the port. Waiting requests are rejected with HOST_UNAVAILABLE.
   function dropPort(reason, { superseded = false } = {}) {
     const current = port;
     port = null;
@@ -469,10 +476,10 @@
     try {
       current.disconnect();
     } catch (error) {
-      // すでに切れているポートは disconnect で例外になる。接続は捨て済み
+      // Disconnecting an already closed port throws. The connection is already dropped
       reportError(hostError(ErrorCode.HOST_UNAVAILABLE, t("vault.portClosed"), error), {
         boundary: `${BOUNDARY}.disconnect`,
-        // 診断用。接続は捨て済みなので、利用者には知らせない
+        // For diagnostics. The connection is already dropped, so the user is not notified
         level: "debug",
       });
     }
@@ -484,7 +491,7 @@
     emitStatus();
   }
 
-  // ポートを捨てて hello からやり直す（利用者の「再接続」操作）
+  // Drop the port and start over from hello (the user's "reconnect" action)
   async function reconnect() {
     dropPort(t("vault.superseded"), { superseded: true });
     const result = await init();

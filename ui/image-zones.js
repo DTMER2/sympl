@@ -23,7 +23,7 @@
   function create(deps) {
     const {
       getEditor, getMonaco, getTabId, isReadOnly, host,
-      showSnackbar, icon, isImeKey, runInBackground,
+      showSnackbar, icon, isImeKey, runInBackground, reportError,
     } = deps;
     const images = NT.imageStore;
     const { IMAGE_MIN_WIDTH, IMAGE_ZONE_PADDING, imageReferenceKey } = images;
@@ -40,7 +40,7 @@
     let finishImageRemoval = null;
 
     const paste = NT.imagePaste.create({
-      store, getEditor, getMonaco, getTabId, isReadOnly, runInBackground, showSnackbar,
+      store, getEditor, getMonaco, getTabId, isReadOnly, runInBackground, showSnackbar, reportError,
       markEntering: (ids) => {
         for (const id of ids) enteringImageIds.add(id);
       },
@@ -106,12 +106,12 @@
           for (const zoneId of ids) accessor.removeZone(zoneId);
         });
       } catch (error) {
-        // エディタの破棄中は失敗しうる。動作には影響しないので記録だけ残す
-        NT.reportError(error, { boundary: "editor.images", level: "debug" });
+        // This can fail while the editor is being disposed. It does not affect behavior, so only log it
+        reportError(error, { boundary: "editor.images", level: "debug" });
       }
     }
 
-    // エディタの幅が変わったら画像の幅を合わせ直す
+    // When the editor width changes, fit the image widths again
     function handleLayout(contentWidth) {
       if (Math.abs(contentWidth - lastImageContentWidth) > 8) {
         lastImageContentWidth = contentWidth;
@@ -217,7 +217,7 @@
         }
         lastImageZoneSignature = signature;
       } catch (error) {
-        NT.reportError(NT.toAppError(error, "RENDER", "editor.images"), {
+        reportError(NT.toAppError(error, "RENDER", "editor.images"), {
           boundary: "editor.images",
         });
       }
@@ -263,7 +263,7 @@
       image.draggable = false;
       image.decoding = "async";
       preview.append(image);
-      // クリック 1 回で拡大する（削除・幅の変更のボタンはマウスを重ねると出る）
+      // One click enlarges (the delete and resize buttons appear on hover)
       preview.addEventListener("click", () => {
         preview.focus({ preventScroll: true });
         openImagePreview(record, figure);

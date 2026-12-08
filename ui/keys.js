@@ -71,7 +71,7 @@
   }
 
   /**
-   * 押されている修飾キーの名前。⌘ と Ctrl はどちらも "Mod"（OS を問わず両方通す）。
+   * Names of the held modifier keys. Both ⌘ and Ctrl are "Mod" (either passes on any OS).
    * "" | "Mod" | "Alt" | "Shift" | "Mod+Alt" | "Mod+Shift" | "Alt+Shift" | "Mod+Alt+Shift"
    */
   function modifiers(event) {

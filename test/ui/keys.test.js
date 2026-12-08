@@ -46,7 +46,7 @@ test("isMac is true only for macOS", () => {
   assert.equal(isMac("windows"), false);
 });
 
-// meta, ctrl, alt, shift の 16 通りすべて
+// all 16 combinations of meta, ctrl, alt, shift
 function allCombos() {
   const out = [];
   for (let n = 0; n < 16; n++) {
@@ -79,25 +79,25 @@ test("modifiers names the held modifiers, treating meta and ctrl alike", () => {
 test("modifiers matches the old hand-written checks on all 16 combinations", () => {
   for (const e of allCombos()) {
     const label = JSON.stringify(e);
-    // ⌘/Ctrl だけ（Alt・Shift なし）
+    // ⌘/Ctrl only (no Alt or Shift)
     assert.equal(
       modifiers(e) === "Mod",
       (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey,
       label
     );
-    // Alt だけ
+    // Alt only
     assert.equal(
       modifiers(e) === "Alt",
       e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey,
       label
     );
-    // 何も押していない
+    // nothing held
     assert.equal(
       modifiers(e) === "",
       !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey,
       label
     );
-    // ⌘/Ctrl/Alt なし（Shift は問わない）
+    // no ⌘/Ctrl/Alt (Shift is ignored)
     assert.equal(
       ["", "Shift"].includes(modifiers(e)),
       !e.metaKey && !e.ctrlKey && !e.altKey,
