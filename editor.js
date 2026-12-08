@@ -1104,7 +1104,7 @@
 
       const iconWrap = document.createElement("span");
       iconWrap.className = "doc-row-icon";
-      iconWrap.append(icon("folder"));
+      iconWrap.append(icon("notebook"));
 
       const name = document.createElement("span");
       name.className = "doc-name";
