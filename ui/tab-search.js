@@ -12,7 +12,9 @@
  * results) also moves the editor behind it to that match, with the panel left
  * open. Deciding on a match (Enter in the box or on a result, a click on a
  * result) jumps there and closes the panel. Esc, ⌘F, an outside click, or its
- * button also closes it. Keys in the search box: ↑↓ focus a result. While
+ * button also closes it. ↓ in the search box focuses the selected result (or
+ the first); ↑ goes back from the results to the tab of results, then to the
+ box. While focus is in the box, the list shows no selection frame. While
  * choosing from the box (data-browsing on the form, no text cursor shown),
  * ← → change the tab of results and jump to its first match. Typing,
  * Backspace, a click in the box or leaving it goes back to the text.
@@ -217,7 +219,8 @@
           button.removeAttribute("aria-current");
         }
       }
-      trackResultFrame(currentResult);
+      // 検索欄にフォーカスがある間は、一覧の枠を出さない
+      trackResultFrame(document.activeElement === els.tabSearchInput ? null : currentResult);
     }
 
     function trackResultFrame(button) {
@@ -492,27 +495,23 @@
       result?.focus({ preventScroll: true });
     }
 
-    function moveResultFocus(direction, result, { resume: mayResume }) {
+    // result: フォーカスのある結果の行。行の外（検索欄・結果のタブ）からは、選択中の
+    // 結果（このタブに無ければ最初の結果）へ入る。先頭の行で ↑ なら結果のタブへ
+    function moveResultFocus(direction, result) {
       if (!deps.getEditor()) return;
+      if (!result && !tabSearchPanelOpen) setTabSearchPanelOpen(true);
       const group = tabSearchSnapshot?.groups.find(({ tab }) => tab.id === tabSearchResultTabId);
       if (!group) return;
-
-      const resume = mayResume && tabSearchIndex >= group.start && tabSearchIndex < group.end;
-      resumeResultNavigation = false;
-      if (!result && !resume) {
-        focusResult(group.start);
+      if (!result) {
+        const selected = tabSearchIndex >= group.start && tabSearchIndex < group.end;
+        focusResult(selected ? tabSearchIndex : group.start);
         return;
       }
-
-      const current = resume ? tabSearchIndex : Number(result.dataset.resultIndex);
-      const index = current + direction;
+      const index = Number(result.dataset.resultIndex) + direction;
       if (index < group.start) {
-        if (resume && !tabSearchPanelOpen) setTabSearchPanelOpen(true);
         els.tabSearchResultTabs.querySelector('[aria-selected="true"]')?.focus();
       } else if (index < group.end) {
         focusResult(index);
-      } else if (resume) {
-        focusResult(current);
       }
     }
 
@@ -686,6 +685,13 @@
         const result = target.closest("button[data-result-index]");
         if (result) selectTabSearchMatch(Number(result.dataset.resultIndex));
       });
+      // 検索欄に移れば一覧の枠を消し、一覧やタブに戻れば選択中の結果に出す
+      els.tabSearch.addEventListener("focusin", (event) => {
+        if (els.tabSearchPanel.hidden) return;
+        trackResultFrame(event.target === els.tabSearchInput
+          ? null
+          : els.tabSearchResults.querySelector('[aria-current="true"]'));
+      });
       els.tabSearchResults.addEventListener("wheel", stopResultScroll, { passive: true });
       els.tabSearchResults.addEventListener("pointerdown", stopResultScroll);
       els.tabSearchResults.addEventListener("scroll", updateResultFrame, { passive: true });
@@ -695,7 +701,6 @@
         const onPanelToggle = tabSearchPanelOpen && event.target === els.toggleTabSearchResults;
         const onResult = event.target instanceof Element && event.target.closest(".tab-search-result");
         const onResultTab = els.tabSearchResultTabs.contains(event.target);
-        const canResume = (onInput || onPanelToggle || onResultTab) && resumeResultNavigation;
         const plain = NT.ui.modifiers(event) === "";
         if (event.key === "Escape") {
           event.preventDefault();
@@ -703,18 +708,18 @@
         } else if (event.key === "Enter" && onInput) {
           event.preventDefault();
           stepBrowse(event.shiftKey ? -1 : 1, { decide: true });
-        } else if (event.key === "ArrowUp" && onResultTab && plain && !canResume) {
+        } else if (event.key === "ArrowUp" && onResultTab && plain) {
+          // 結果 → 結果のタブ → 検索欄の順に上がる
           event.preventDefault();
-          resumeResultNavigation = false;
           setBrowsing(false);
           els.tabSearchInput.focus({ preventScroll: true });
         } else if (
           plain &&
           ((event.key === "ArrowDown" && (onInput || onPanelToggle || onResult || onResultTab)) ||
-            (event.key === "ArrowUp" && (onResult || canResume)))
+            (event.key === "ArrowUp" && onResult))
         ) {
           event.preventDefault();
-          moveResultFocus(event.key === "ArrowDown" ? 1 : -1, onResult, { resume: canResume });
+          moveResultFocus(event.key === "ArrowDown" ? 1 : -1, onResult);
         } else if (
           (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
           plain &&
