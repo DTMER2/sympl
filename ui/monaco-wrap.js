@@ -6,12 +6,11 @@
  *
  * 1. Hanging indent. Monaco's wrappingIndent indents every continuation by the
  *    line's indent (plus one level). A "key: value" line should continue under
- *    the value, and any other line under its own text, instead
- *    (lib/yaml-wrap.js measures where). The line break computers are wrapped:
- *    Monaco still decides where the first row ends; the rest of the line is
- *    broken again by Monaco itself as if it started at that column ("same"
- *    indent on a line padded to that column), so the break rules for Japanese
- *    and English stay Monaco's.
+ *    the value instead (lib/yaml-wrap.js measures where). The line break
+ *    computers are wrapped: Monaco still decides where the first row ends; the
+ *    rest of the line is broken again by Monaco itself as if it started at the
+ *    value's column ("same" indent on a line padded to that column), so the
+ *    break rules for Japanese and English stay Monaco's.
  *
  * 2. IME on a wrapped line. On macOS the hidden textarea holds the whole model
  *    line. When composition starts, Monaco shows that textarea over the text
@@ -28,7 +27,6 @@
 
   const SAME_INDENT = 1; // Monaco's WrappingIndent.Same
   const MIN_WRAPPED_COLUMNS = 12; // narrower than this, keep Monaco's indent
-  const LINKED_IMAGE_MARKER = /^\s*#\s*yaml-image:\/\/[\w-]+\?\S*&src=/;
 
   function report(error) {
     root.NT?.reportError?.(error, { boundary: "editor.monaco-wrap", level: "debug" });
@@ -48,11 +46,11 @@
     return measureContext.measureText(text).width;
   }
 
-  // The editor font is proportional, so the text's start is measured in
+  // The editor font is proportional, so the value's start is measured in
   // pixels (keys are bold in ui/monaco-theme.js). Monaco still needs integral
   // columns for wrapping and virtual spaces for its position mapping.
   function prefixIndent(line, fontInfo) {
-    const prefix = root.NT.yamlWrap.wrapPrefix(line);
+    const prefix = root.NT.yamlWrap.valuePrefix(line);
     if (!prefix) return null;
     const width =
       textWidth(prefix.lead, fontInfo) +
@@ -60,7 +58,7 @@
       textWidth(prefix.sep, fontInfo);
     return {
       columns: Math.round(width / fontInfo.typicalHalfwidthCharacterWidth),
-      spaces: Math.max(0, Math.round(width / fontInfo.spaceWidth)),
+      spaces: Math.max(1, Math.round(width / fontInfo.spaceWidth)),
       width,
       prefixLength: prefix.lead.length + prefix.key.length + prefix.sep.length,
     };
@@ -90,7 +88,7 @@
         injected.push(injectedText);
         // Monaco reuses the previous result when only the width changed; that
         // result may carry our indent, so always break the line afresh
-        inner.addRequest(!injectedText && LINKED_IMAGE_MARKER.test(lineText) ? "" : lineText, injectedText, null);
+        inner.addRequest(lineText, injectedText, null);
       },
       finalize() {
         const results = inner.finalize();
@@ -253,15 +251,16 @@
         const end = this.endPosition;
         if (!start || !end || start.lineNumber === end.lineNumber) return;
         const viewModel = this._context.viewModel;
-        const row = viewModel.getPrimaryCursorState?.()?.viewState?.position?.lineNumber
-          ?? end.lineNumber;
+        // Keep only the cursor's row: the textarea is drawn on that row, so
+        // the text shown in it must start and end there too
+        const row =
+          viewModel.getPrimaryCursorState?.()?.viewState?.position?.lineNumber ?? end.lineNumber;
         if (row < start.lineNumber || row > end.lineNumber) return;
-        const rowStart = row === start.lineNumber
-          ? start
-          : new start.constructor(row, viewModel.getLineMinColumn(row));
-        const rowEnd = row === end.lineNumber
-          ? end
-          : new end.constructor(row, viewModel.getLineMaxColumn(row));
+        const Position = start.constructor;
+        const rowStart =
+          start.lineNumber < row ? new Position(row, viewModel.getLineMinColumn(row)) : start;
+        const rowEnd =
+          end.lineNumber > row ? new Position(row, viewModel.getLineMaxColumn(row)) : end;
         const visibleStart = visibleRangeProvider.visibleRangeForPosition(rowStart);
         const visibleEnd = visibleRangeProvider.visibleRangeForPosition(rowEnd);
         if (!visibleStart || !visibleEnd) return;

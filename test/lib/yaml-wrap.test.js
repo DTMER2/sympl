@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { valuePrefix, wrapPrefix, hangingIndent, columnWidth } = require("../../lib/yaml-wrap.js");
+const { valuePrefix, hangingIndent, columnWidth } = require("../../lib/yaml-wrap.js");
 
 test("a key: value line continues under the value", () => {
   // 4 spaces + 定義 (2 full-width = 4) + ": " = 10
@@ -17,14 +17,20 @@ test("list items align to the item's text or its value", () => {
   assert.equal(hangingIndent("    - 定義: 本文"), 12);
 });
 
-test("lines without a value keep Monaco's own indent", () => {
-  assert.equal(hangingIndent("弛緩出血:"), -1);
-  assert.equal(hangingIndent("    key:   "), -1);
+test("lines without a value continue at their own text", () => {
+  assert.equal(hangingIndent("    重症妊娠高血圧症候群の妊婦に起こる痙攣"), 4);
+  assert.equal(hangingIndent("plain text without colon"), 0);
+  assert.equal(hangingIndent("弛緩出血:"), 0);
+  assert.equal(hangingIndent("    key:   "), 4);
+  assert.equal(hangingIndent("key: # comment"), 0);
+  assert.deepEqual(valuePrefix("  本文"), { lead: "  ", key: "", sep: "" });
+});
+
+test("comments and blank lines keep Monaco's own indent", () => {
   assert.equal(hangingIndent("# comment: not a key"), -1);
-  assert.equal(hangingIndent("key: # comment"), -1);
-  assert.equal(hangingIndent("plain text without colon"), -1);
+  assert.equal(hangingIndent("    # 字下げしたコメント"), -1);
   assert.equal(hangingIndent(""), -1);
-  assert.equal(hangingIndent("- "), -1);
+  assert.equal(hangingIndent("    "), -1);
 });
 
 test("the first ': ' separates; '://' inside a value does not", () => {
@@ -46,25 +52,29 @@ test("full-width width follows the font ratio", () => {
   assert.equal(hangingIndent("定義: x", 1.8), 6); // 3.6 + 2 = 5.6 → 6
 });
 
-test("wrapPrefix aligns plain lines to their own text", () => {
-  assert.deepEqual(wrapPrefix("plain text without a value"), { lead: "", key: "", sep: "" });
-  assert.deepEqual(wrapPrefix("    複数のホルモンが足りないときは"), { lead: "    ", key: "", sep: "" });
-  assert.deepEqual(wrapPrefix("\u3000全角の字下げ"), { lead: "\u3000", key: "", sep: "" });
-  assert.deepEqual(wrapPrefix("弛緩出血:"), { lead: "", key: "", sep: "" });
-  assert.deepEqual(wrapPrefix("    - "), { lead: "    ", key: "", sep: "" });
-  // a tab's width depends on tab stops, so those lines keep Monaco's indent
-  assert.equal(wrapPrefix("\t複数"), null);
-});
-
-test("wrapPrefix keeps the value start for key and list lines", () => {
-  assert.deepEqual(wrapPrefix("    定義: 本文"), { lead: "    ", key: "定義", sep: ": " });
-  assert.deepEqual(wrapPrefix("    - 本文"), { lead: "    - ", key: "", sep: "" });
-});
-
 test("valuePrefix splits the text in front of the value", () => {
   assert.deepEqual(valuePrefix("    定義: 本文"), { lead: "    ", key: "定義", sep: ": " });
   assert.deepEqual(valuePrefix("  - a:  b"), { lead: "  - ", key: "a", sep: ":  " });
   assert.deepEqual(valuePrefix('"a: b": c'), { lead: "", key: '"a: b"', sep: ": " });
   assert.deepEqual(valuePrefix("    - 本文"), { lead: "    - ", key: "", sep: "" });
-  assert.equal(valuePrefix("key:"), null);
+  assert.deepEqual(valuePrefix("key:"), { lead: "", key: "", sep: "" });
+});
+
+test("a described key continues under its description, its opening quote not counted", () => {
+  assert.deepEqual(valuePrefix('    "検査基準: 以下のいずれか":'), {
+    lead: "    ",
+    quote: '"',
+    key: "検査基準",
+    sep: ": ",
+  });
+  assert.equal(hangingIndent('    "検査基準: 以下のいずれか":'), 14); // 4 + 8 + 2
+  assert.equal(hangingIndent('"a: b":'), 3);
+  assert.equal(hangingIndent('"a: b":  '), 3); // trailing spaces, as describedKey
+  assert.deepEqual(valuePrefix('    - "項目: 説明":'), { lead: "    - ", quote: '"', key: "項目", sep: ": " });
+  assert.equal(hangingIndent('    - "項目: 説明":'), 12);
+});
+
+test("other quoted keys without a value continue at their own text", () => {
+  assert.equal(hangingIndent('    "a:b":'), 4); // quoteKeyEdit does not make this one
+  assert.equal(hangingIndent("'a: b':"), 0);
 });

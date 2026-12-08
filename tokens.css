@@ -56,6 +56,7 @@
   --md-ref-typeface-plain: -apple-system, BlinkMacSystemFont, "Segoe UI",
     "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic",
     Meiryo, "Helvetica Neue", Arial, sans-serif;
+  --md-ref-typeface-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --md-ref-typeface-brand: var(--md-ref-typeface-plain);
   --md-ref-typeface-weight-regular: 400;
   --md-ref-typeface-weight-medium: 500;
@@ -182,6 +183,12 @@
   --md-sys-size-control-small: 32px;
   --md-sys-size-indicator: 8px;
   --md-sys-size-tab-indicator: 3px;
+  /* M3 switch: track 52 x 32 with a 2px outline; the handle is 16 off, 24 on. */
+  --md-sys-size-switch-track-width: 52px;
+  --md-sys-size-switch-track-height: 32px;
+  --md-sys-size-switch-outline: 2px;
+  --md-sys-size-switch-handle: 16px;
+  --md-sys-size-switch-handle-selected: 24px;
 
   /* ---------- Component tokens ---------- */
   /* Clock: display-large is the role; the new tab page shows it as the one large element. */
@@ -190,6 +197,10 @@
   --nt-clock-weight: 300;
   --nt-clock-tracking: -0.04em;
   --nt-drawer-width: 320px;
+  /* The frame around the chosen cross-tab search result. */
+  --nt-search-current-outline: 2px;
+  /* The cross-tab search results lie over the editor; kept low so most of it stays in view. */
+  --nt-search-panel-max-height: min(40dvh, 20rem);
   --nt-drawer-width-wide: 344px;
   --nt-top-app-bar-height: 64px;
   --nt-tab-height: 48px;

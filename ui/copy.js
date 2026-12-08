@@ -4,6 +4,7 @@
  */
 (function (root) {
   "use strict";
+  const { t } = root.NT?.i18n ?? require("../lib/i18n.js");
 
   const UNSAFE_FILENAME = /[\\/:*?"<>|\u0000-\u001f]/g;
 
@@ -18,7 +19,7 @@
   }
 
   function searchEmptyMessage(query) {
-    return `「${String(query).trim()}」に一致するドキュメントやタブはありません。`;
+    return t("rail.noMatch", { query: String(query).trim() });
   }
 
   // ui/keys.js（OS ごとのキー表記）。Node のテストでは require で読む
@@ -27,7 +28,7 @@
   const SHORTCUTS_PAGE = "chrome://extensions/shortcuts";
 
   function noteLead(platform) {
-    return `${keys.formatKeys("Mod+T", platform)} の直後はアドレスバーにフォーカスが入ります。この拡張は自動でページにフォーカスを戻しますが、`;
+    return t("copy.focusLead", { key: keys.formatKeys("Mod+T", platform) });
   }
 
   /**
@@ -40,15 +41,15 @@
     const lead = noteLead(platform);
     if (!assignedKeys) {
       const defaults = ["Alt+G", "Alt+T"].map((spec) => keys.formatKeys(spec, platform));
-      return `${lead}うまくいかない場合は ${defaults.join(" / ")} を使ってください。キーが違う場合は ${SHORTCUTS_PAGE} で確認できます。`;
+      return t("copy.focusDefaults", { lead, keys: defaults.join(" / "), page: SHORTCUTS_PAGE });
     }
     const assigned = [assignedKeys.tempChat, assignedKeys.transcription].filter(
       (key) => typeof key === "string" && key
     );
     if (assigned.length === 0) {
-      return `${lead}うまくいかない場合に備えて、${SHORTCUTS_PAGE} でキーを割り当ててください。`;
+      return t("copy.focusUnassigned", { lead, page: SHORTCUTS_PAGE });
     }
-    return `${lead}うまくいかない場合は ${assigned.join(" / ")} を使ってください。キーは ${SHORTCUTS_PAGE} で変更できます。`;
+    return t("copy.focusAssigned", { lead, keys: assigned.join(" / "), page: SHORTCUTS_PAGE });
   }
 
   const api = { exportFilename, searchEmptyMessage, shortcutNote };

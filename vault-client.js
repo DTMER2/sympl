@@ -1,15 +1,22 @@
 /* Chrome Native Messaging client for the Sympl vault.
- * 失敗はすべて AppError（HOST_UNAVAILABLE / HOST_TIMEOUT / PROTOCOL）で返す。 */
+ * 公開の async 関数はすべて Result（{ ok:true, value } / { ok:false, error }）を返し、投げない。
+ * error は AppError（HOST_UNAVAILABLE / HOST_TIMEOUT / PROTOCOL）。host が返した元のコード
+ * （NOT_FOUND / CONFLICT など）は error.hostCode に残る。
+ *   init() -> ok({ root, info })   load / save / importState / getTab / getImage /
+ *   saveImage / listImages / getLocation / setLocation -> ok(host の data)
+ *   reconnect() -> ok({ root })
+ * onChange / onStatus / isSuperseded / isAvailable / getRoot / disconnect は同期で、Result ではない。 */
 "use strict";
 
 (() => {
+  const { t } = globalThis.NT?.i18n ?? require("./lib/i18n.js");
   const E =
     globalThis.NT?.AppError
       ? globalThis.NT
       : typeof require === "function"
         ? require("./lib/errors.js")
         : null;
-  if (!E) throw new Error("lib/errors.js を先に読み込んでください");
+  if (!E) throw new Error(t("error.loadOrder", { file: "lib/errors.js" }));
 
   const { AppError, ErrorCode, toAppError, reportError } = E;
 
@@ -85,7 +92,7 @@
       emitStatus();
       throw hostError(
         ErrorCode.HOST_UNAVAILABLE,
-        error?.message || "native host に接続できません",
+        error?.message || t("vault.cannotConnect"),
         error
       );
     }
@@ -98,7 +105,7 @@
       const lastError = chrome.runtime.lastError;
       const message =
         lastError?.message ||
-        "native host が終了しました。Chrome を再読み込みしてください。";
+        t("vault.hostExited");
       port = null;
       available = false;
       helloPromise = null;
@@ -120,7 +127,7 @@
     } catch (error) {
       // 次の保存・読み込みのときにもう一度試す
       watchedPorts.delete(active);
-      reportError(hostError(ErrorCode.HOST_UNAVAILABLE, "watch を開始できません", error), {
+      reportError(hostError(ErrorCode.HOST_UNAVAILABLE, t("vault.cannotWatch"), error), {
         boundary: `${BOUNDARY}.watch`,
         // 診断用。保存・読み込みは動くので、利用者には知らせない
         level: "debug",
@@ -178,11 +185,11 @@
     try {
       message = JSON.parse(new TextDecoder().decode(merged));
     } catch (error) {
-      protocolFailure(id, error?.message || "native host の応答を解析できません", error);
+      protocolFailure(id, error?.message || t("vault.cannotParse"), error);
       return;
     }
     if (!message || typeof message !== "object") {
-      protocolFailure(id, "native host の応答が不正です");
+      protocolFailure(id, t("vault.badReply"));
       return;
     }
     dispatch(message);
@@ -202,7 +209,7 @@
       try {
         entry.parts[message.index] = decodeBase64(message.b64);
       } catch (error) {
-        protocolFailure(id, "native host の応答（分割）を復元できません", error);
+        protocolFailure(id, t("vault.cannotJoin"), error);
         return;
       }
       completeChunked(id);
@@ -225,7 +232,7 @@
       const id = nextId++;
       const timer = setTimeout(() => {
         settle(id, {
-          error: hostError(ErrorCode.HOST_TIMEOUT, `${op} がタイムアウトしました`),
+          error: hostError(ErrorCode.HOST_TIMEOUT, t("vault.timeout", { op })),
         });
       }, timeout);
 
@@ -237,7 +244,7 @@
         settle(id, {
           error: hostError(
             ErrorCode.HOST_UNAVAILABLE,
-            error?.message || "native host に送信できません",
+            error?.message || t("vault.cannotSend"),
             error
           ),
         });
@@ -253,8 +260,12 @@
     return hostError(ErrorCode.PROTOCOL, fallbackMessage, result);
   }
 
+  function failure(error) {
+    return E.err(toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY));
+  }
+
   async function init() {
-    if (available) return { ok: true, root };
+    if (available) return E.ok({ root });
     if (helloPromise) return helloPromise;
 
     helloPromise = (async () => {
@@ -269,15 +280,15 @@
         root = result.data?.root || "";
         ensureWatch();
         emitStatus();
-        return { ok: true, root, info: result.data };
+        return E.ok({ root, info: result.data });
       }
       available = false;
       emitStatus();
       const error =
         result?.error instanceof AppError
           ? result.error
-          : responseError(result, "native host に接続できません");
-      return { ok: false, error };
+          : responseError(result, t("vault.cannotConnect"));
+      return E.err(error);
     })().finally(() => {
       helloPromise = null;
     });
@@ -291,85 +302,113 @@
   }
 
   async function load() {
-    const result = await request("load", {}, 20000);
-    if (!result?.ok) {
-      markUnavailable();
-      throw responseError(result, "フォルダのノートを読み込めません");
+    try {
+      const result = await request("load", {}, 20000);
+      if (!result?.ok) {
+        markUnavailable();
+        return E.err(responseError(result, t("vault.cannotLoad")));
+      }
+      available = true;
+      root = result.data?.root || root;
+      ensureWatch();
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    available = true;
-    root = result.data?.root || root;
-    ensureWatch();
-    return result.data;
   }
 
   async function save(state, baseHashes, baseDocIds) {
-    const result = await request(
-      "save",
-      { state, baseHashes, baseDocIds },
-      30000
-    );
-    if (!result?.ok) {
-      markUnavailable();
-      throw responseError(result, "フォルダに保存できません");
+    try {
+      const result = await request(
+        "save",
+        { state, baseHashes, baseDocIds },
+        30000
+      );
+      if (!result?.ok) {
+        markUnavailable();
+        return E.err(responseError(result, t("vault.cannotSave")));
+      }
+      available = true;
+      ensureWatch();
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    available = true;
-    ensureWatch();
-    return result.data;
   }
 
   async function importState(state) {
-    const result = await request("import", { state }, 30000);
-    if (!result?.ok) {
-      throw responseError(result, "フォルダに取り込めません");
+    try {
+      const result = await request("import", { state }, 30000);
+      if (!result?.ok) {
+        return E.err(responseError(result, t("vault.cannotImport")));
+      }
+      available = true;
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    available = true;
-    return result.data;
   }
 
   async function getTab(tabId, options = {}) {
-    const result = await request(
-      "getTab",
-      { tabId, offset: options.offset, limit: options.limit },
-      15000
-    );
-    if (!result?.ok) {
-      throw responseError(result, "タブを読み込めません");
+    try {
+      const result = await request(
+        "getTab",
+        { tabId, offset: options.offset, limit: options.limit },
+        15000
+      );
+      if (!result?.ok) {
+        return E.err(responseError(result, t("vault.cannotReadTab")));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   async function getImage(id) {
-    const result = await request("getImage", { imageId: id }, 30000);
-    if (!result?.ok) {
-      throw responseError(result, "画像を読み込めません");
+    try {
+      const result = await request("getImage", { imageId: id }, 30000);
+      if (!result?.ok) {
+        return E.err(responseError(result, t("vault.cannotReadImage")));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   async function saveImage(image) {
-    const result = await request(
-      "saveImage",
-      {
-        imageId: image.id,
-        data: image.data,
-        mimeType: image.mimeType,
-        width: image.width,
-        height: image.height,
-      },
-      30000
-    );
-    if (!result?.ok) {
-      throw responseError(result, "画像を保存できません");
+    try {
+      const result = await request(
+        "saveImage",
+        {
+          imageId: image.id,
+          data: image.data,
+          mimeType: image.mimeType,
+          width: image.width,
+          height: image.height,
+        },
+        30000
+      );
+      if (!result?.ok) {
+        return E.err(responseError(result, t("vault.cannotSaveImage")));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   async function listImages() {
-    const result = await request("listImages", {}, 15000);
-    if (!result?.ok) {
-      throw responseError(result, "画像一覧を読み込めません");
+    try {
+      const result = await request("listImages", {}, 15000);
+      if (!result?.ok) {
+        return E.err(responseError(result, t("vault.cannotListImages")));
+      }
+      return E.ok(result.data);
+    } catch (error) {
+      return failure(error);
     }
-    return result.data;
   }
 
   // 設定画面用。保存先の種類（icloud / documents / custom）と root を返す。
@@ -377,16 +416,14 @@
     try {
       const result = await request("getLocation", {}, 10000);
       if (!result?.ok) {
-        return E.err(responseError(result, "保存先を読み込めません"));
+        return E.err(responseError(result, t("vault.cannotReadLocation")));
       }
       available = true;
       root = result.data?.root || root;
       emitStatus();
       return E.ok(result.data);
     } catch (error) {
-      return E.err(
-        toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY)
-      );
+      return failure(error);
     }
   }
 
@@ -396,7 +433,7 @@
     try {
       const result = await request("setLocation", location, 30000);
       if (!result?.ok) {
-        return E.err(responseError(result, "保存先を変更できません"));
+        return E.err(responseError(result, t("vault.cannotChangeLocation")));
       }
       available = true;
       root = result.data?.root || root;
@@ -404,21 +441,8 @@
       emitStatus();
       return E.ok(result.data);
     } catch (error) {
-      return E.err(
-        toAppError(error, ErrorCode.HOST_UNAVAILABLE, BOUNDARY)
-      );
+      return failure(error);
     }
-  }
-
-  async function noteFileExtension(op, payload = {}, timeout = DEFAULT_TIMEOUT) {
-    const result = await request(op, payload, timeout);
-    if (!result?.ok) {
-      throw responseError(result, "同期ファイルの保存形式を取得または変更できません");
-    }
-    if (result.data?.extension !== "yaml" && result.data?.extension !== "md") {
-      throw hostError(ErrorCode.PROTOCOL, "同期ファイルの保存形式が不正です");
-    }
-    return result.data;
   }
 
   function onChange(handler) {
@@ -446,7 +470,7 @@
       current.disconnect();
     } catch (error) {
       // すでに切れているポートは disconnect で例外になる。接続は捨て済み
-      reportError(hostError(ErrorCode.HOST_UNAVAILABLE, "ポートはすでに切れています", error), {
+      reportError(hostError(ErrorCode.HOST_UNAVAILABLE, t("vault.portClosed"), error), {
         boundary: `${BOUNDARY}.disconnect`,
         // 診断用。接続は捨て済みなので、利用者には知らせない
         level: "debug",
@@ -456,15 +480,15 @@
 
   function disconnect() {
     if (!port && pending.size === 0) return;
-    dropPort("フォルダとの接続を閉じました");
+    dropPort(t("vault.closed"));
     emitStatus();
   }
 
   // ポートを捨てて hello からやり直す（利用者の「再接続」操作）
   async function reconnect() {
-    dropPort("再接続のため中断しました", { superseded: true });
+    dropPort(t("vault.superseded"), { superseded: true });
     const result = await init();
-    return result.ok ? E.ok({ root: result.root }) : E.err(result.error);
+    return result.ok ? E.ok({ root: result.value.root }) : result;
   }
 
   const api = {
@@ -479,8 +503,6 @@
     listImages,
     getLocation,
     setLocation,
-    getNoteFileExtension: () => noteFileExtension("getNoteFileExtension"),
-    setNoteFileExtension: (payload) => noteFileExtension("setNoteFileExtension", payload, 60000),
     onChange,
     onStatus,
     disconnect,

@@ -50,39 +50,47 @@ function captureReports(t) {
   return reports;
 }
 
-test("rejects pending with AppError on disconnect", async (t) => {
+test("returns an AppError result for pending on disconnect", async (t) => {
   captureReports(t);
   const { client, ports } = loadClient(t);
   const saving = client.save({ documents: [] }, {}, []);
   ports[0].drop();
-  await assert.rejects(saving, (e) => e instanceof E.AppError && e.code === "HOST_UNAVAILABLE" && e.retryable === true);
+  const result = await saving;
+  assert.equal(result.ok, false);
+  assert.ok(((e) => e instanceof E.AppError && e.code === "HOST_UNAVAILABLE" && e.retryable === true)(result.error));
 });
 
-test("a request timeout rejects with HOST_TIMEOUT", async (t) => {
+test("a request timeout returns HOST_TIMEOUT", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { client } = loadClient(t);
   const saving = client.save({ documents: [] }, {}, []);
   t.mock.timers.tick(30000);
-  await assert.rejects(saving, (e) => e instanceof E.AppError && e.code === "HOST_TIMEOUT" && e.retryable === true);
+  const result = await saving;
+  assert.equal(result.ok, false);
+  assert.ok(((e) => e instanceof E.AppError && e.code === "HOST_TIMEOUT" && e.retryable === true)(result.error));
 });
 
-test("an error response from the host rejects with an AppError", async (t) => {
+test("an error response from the host returns an AppError result", async (t) => {
   captureReports(t);
   const { client, ports } = loadClient(t);
   const loading = client.load();
   const request = ports[0].sent.at(-1);
   ports[0].emit({ id: request.id, ok: false, error: { code: "IO_ERROR", message: "読めません" } });
-  await assert.rejects(loading, (e) => e instanceof E.AppError && e.code === "PROTOCOL" && e.message === "読めません");
+  const result = await loading;
+  assert.equal(result.ok, false);
+  assert.ok(((e) => e instanceof E.AppError && e.code === "PROTOCOL" && e.message === "読めません")(result.error));
 });
 
-test("connectNative throwing rejects with HOST_UNAVAILABLE", async (t) => {
+test("connectNative throwing returns HOST_UNAVAILABLE", async (t) => {
   captureReports(t);
   const { client } = loadClient(t);
   globalThis.chrome.runtime.connectNative = () => { throw new Error("Specified native messaging host not found."); };
-  await assert.rejects(client.getTab("x"), (e) => e instanceof E.AppError && e.code === "HOST_UNAVAILABLE");
+  const result = await client.getTab("x");
+  assert.equal(result.ok, false);
+  assert.ok(((e) => e instanceof E.AppError && e.code === "HOST_UNAVAILABLE")(result.error));
 });
 
-test("init failure returns an AppError in the result", async (t) => {
+test("init failure returns an err Result with an AppError", async (t) => {
   captureReports(t);
   const { client, ports } = loadClient(t);
   const pending = client.init();
@@ -100,7 +108,7 @@ test("chunked change notification: a throwing subscriber does not stop others an
   client.onChange(() => { throw new Error("subscriber bug"); });
   client.onChange((message) => seen.push(message.event));
   // 最初の要求でポートを作る
-  client.getTab("x").catch((e) => e);
+  client.getTab("x");
   const b64 = Buffer.from(JSON.stringify({ event: "changed" })).toString("base64");
   ports[0].emit({ chunk: true, id: 999, total: 1, index: 0, b64 });
   assert.deepEqual(seen, ["changed"]);
@@ -108,13 +116,15 @@ test("chunked change notification: a throwing subscriber does not stop others an
   assert.equal(reports[0].error.message, "subscriber bug");
 });
 
-test("a broken chunk rejects the pending request with PROTOCOL", async (t) => {
+test("a broken chunk returns PROTOCOL for the pending request", async (t) => {
   captureReports(t);
   const { client, ports } = loadClient(t);
   const loading = client.load();
   const request = ports[0].sent.at(-1);
   ports[0].emit({ chunk: true, id: request.id, total: 1, index: 0, b64: Buffer.from("{not json").toString("base64") });
-  await assert.rejects(loading, (e) => e instanceof E.AppError && e.code === "PROTOCOL");
+  const result = await loading;
+  assert.equal(result.ok, false);
+  assert.ok(((e) => e instanceof E.AppError && e.code === "PROTOCOL")(result.error));
 });
 
 test("reconnect() sends hello on a new port and returns Result {root}", async (t) => {
@@ -154,7 +164,9 @@ test("disconnect() rejects requests that are still waiting", async (t) => {
   const { client } = loadClient(t);
   const loading = client.load();
   client.disconnect();
-  await assert.rejects(loading, (e) => e instanceof E.AppError && e.code === "HOST_UNAVAILABLE");
+  const result = await loading;
+  assert.equal(result.ok, false);
+  assert.ok(((e) => e instanceof E.AppError && e.code === "HOST_UNAVAILABLE")(result.error));
 });
 
 test("a failure to start watch is reported at debug level", async (t) => {
@@ -175,7 +187,7 @@ test("an exception from port.disconnect is reported at debug level", async (t) =
   const reports = captureReports(t);
   t.mock.method(console, "debug", () => {});
   const { client, ports } = loadClient(t);
-  client.getTab("x").catch((e) => e);
+  client.getTab("x");
   ports[0].disconnect = () => { throw new Error("already disconnected"); };
   client.disconnect();
   assert.equal(reports.length, 1);
@@ -187,8 +199,10 @@ test("reconnect() rejects in-flight requests with an identifiable superseded err
   const { client, ports } = loadClient(t);
   const saving = client.save({ documents: [] }, {}, []);
   const reconnecting = client.reconnect();
-  await assert.rejects(saving, (e) =>
-    e instanceof E.AppError && e.code === "HOST_UNAVAILABLE" && e.superseded === true && client.isSuperseded(e) === true);
+  const result = await saving;
+  assert.equal(result.ok, false);
+  assert.ok(((e) =>
+    e instanceof E.AppError && e.code === "HOST_UNAVAILABLE" && e.superseded === true && client.isSuperseded(e) === true)(result.error));
   ports[1].emit({ id: ports[1].sent.at(-1).id, ok: true, data: { root: "/v" } });
   assert.equal((await reconnecting).ok, true);
 });
@@ -198,7 +212,9 @@ test("a real disconnect is not marked as superseded", async (t) => {
   const { client, ports } = loadClient(t);
   const saving = client.save({ documents: [] }, {}, []);
   ports[0].drop();
-  await assert.rejects(saving, (e) => e.code === "HOST_UNAVAILABLE" && client.isSuperseded(e) === false);
+  const result = await saving;
+  assert.equal(result.ok, false);
+  assert.ok(((e) => e.code === "HOST_UNAVAILABLE" && client.isSuperseded(e) === false)(result.error));
 });
 
 test("getLocation() returns the host location and updates the root", async (t) => {
@@ -291,4 +307,61 @@ test("setLocation() keeps the host CONFLICT code available to the caller", async
   assert.equal(result.error.code, "PROTOCOL");
   assert.equal(result.error.message, "既にノートがあります");
   assert.equal(result.error.cause?.error?.code, "CONFLICT");
+});
+
+test("init() returns ok({ root, info }) and the cached root afterwards", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+  const pending = client.init();
+  ports[0].emit({ id: ports[0].sent.at(-1).id, ok: true, data: { root: "/v", version: 1 } });
+  assert.deepEqual(await pending, { ok: true, value: { root: "/v", info: { root: "/v", version: 1 } } });
+  assert.deepEqual(await client.init(), { ok: true, value: { root: "/v" } });
+});
+
+test("every data call returns ok(data) on success", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+  const calls = [
+    () => client.load(),
+    () => client.save({ documents: [] }, {}, []),
+    () => client.importState({ documents: [] }),
+    () => client.getTab("t"),
+    () => client.getImage("i"),
+    () => client.saveImage({ id: "i", data: "", mimeType: "image/png", width: 1, height: 1 }),
+    () => client.listImages(),
+  ];
+  for (const call of calls) {
+    const pending = call();
+    ports[0].emit({ id: ports[0].sent.at(-1).id, ok: true, data: { n: 1 } });
+    assert.deepEqual(await pending, { ok: true, value: { n: 1 } });
+  }
+});
+
+test("a host NOT_FOUND reaches the caller as hostCode", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+  const pending = client.getImage("missing");
+  ports[0].emit({ id: ports[0].sent.at(-1).id, ok: false, error: { code: "NOT_FOUND", message: "画像がありません" } });
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "PROTOCOL");
+  assert.equal(result.error.hostCode, "NOT_FOUND");
+});
+
+test("a host CONFLICT from setLocation reaches the caller as hostCode", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+  const pending = client.setLocation({ base: "custom", path: "/x" });
+  ports[0].emit({ id: ports[0].sent.at(-1).id, ok: false, error: { code: "CONFLICT", message: "すでにノートがあります。" } });
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.error.hostCode, "CONFLICT");
+});
+
+test("local failures have no hostCode", async (t) => {
+  captureReports(t);
+  const { client, ports } = loadClient(t);
+  const saving = client.save({ documents: [] }, {}, []);
+  ports[0].drop();
+  assert.equal((await saving).error.hostCode, undefined);
 });

@@ -366,8 +366,14 @@ button {
   opacity: 1;
 }
 
+/* Chrome 標準の消すボタンは使わない（.search-clear に揃える） */
 .search-bar input::-webkit-search-cancel-button {
-  cursor: pointer;
+  display: none;
+  appearance: none;
+}
+
+.search-bar {
+  padding-right: var(--space-2);
 }
 
 /* The list is the only scroller in the drawer; header and footer stay put. */
@@ -395,24 +401,7 @@ button {
 
 .doc-item {
   flex: none;
-  position: relative;
 }
-
-.doc-item[data-rail-drop]::after {
-  position: absolute;
-  z-index: 1;
-  inset-inline: 0;
-  height: var(--md-sys-size-hairline);
-  border-radius: var(--md-sys-shape-corner-full);
-  background: var(--md-sys-color-primary);
-  pointer-events: none;
-  content: "";
-}
-
-.doc-item[data-rail-drop="before"]::after { top: 0; }
-.doc-item[data-rail-drop="after"]::after { bottom: 0; }
-
-.menu-icon-flipped { rotate: 180deg; }
 
 .doc-item-heading {
   display: grid;
@@ -466,17 +455,7 @@ button {
 }
 
 .doc-tab-row[aria-current] {
-  background: transparent;
-}
-
-/* アクティブなタブは行全体（⋮ の列も含む）を塗る */
-.doc-tab-item:has(.doc-tab-row[aria-current]) {
-  background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
-}
-
-.doc-tab-item:has(.doc-tab-row[aria-current]) .doc-tab-menu {
-  color: inherit;
 }
 
 .doc-disclosure .icon {
@@ -511,23 +490,32 @@ button {
 }
 
 .doc-children {
-  --rail-tab-gap: var(--space-1);
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--rail-tab-gap);
+  gap: var(--space-1);
   min-height: 0;
   margin: 0 0 0 var(--space-14);
-  padding: var(--rail-tab-gap) 0 0 var(--space-1);
+  padding: 0 0 0 var(--space-1);
   border-left: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
   overflow: hidden;
   list-style: none;
 }
 
+/* 上下の余白は行に持たせる（閉じた枝は高さ 0 まで縮むので、ul には付けない） */
 .doc-children > li {
   flex: none;
 }
 
+.doc-children > li:first-child {
+  margin-top: var(--space-1);
+}
+
+.doc-children > li:last-child {
+  margin-bottom: var(--space-1);
+}
+
+/* タブの行: 名前のボタンと ⋮。開いているタブは行全体（⋮ の列も）を塗る */
 .doc-tab-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -540,18 +528,17 @@ button {
   display: none;
 }
 
-:where(.doc-list:not(.rail-drop-settled)) .doc-tab-item:hover,
+.doc-tab-item:hover,
 .doc-tab-item:has(button:active) {
   background-color: var(--md-sys-color-surface-container-high);
 }
 
-/* 複数選択したタブ。選択中でもアクティブ表示（secondary-container）は残す */
-.doc-tab-item[data-selected="true"] {
-  background-color: var(--md-sys-color-surface-container-highest);
-  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-primary);
+.doc-tab-item:has(.doc-tab-row[aria-current]) {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
 }
 
-:where(.doc-list:not(.rail-drop-settled)) .doc-tab-item:has(.doc-tab-row[aria-current]):hover,
+.doc-tab-item:has(.doc-tab-row[aria-current]):hover,
 .doc-tab-item:has(.doc-tab-row[aria-current]):has(button:active) {
   background-color: color-mix(
     in srgb,
@@ -560,31 +547,77 @@ button {
   );
 }
 
+.doc-tab-item:has(.doc-tab-row[aria-current]) .doc-tab-menu {
+  color: inherit;
+}
+
+/* 複数選択したタブ（ui/rail-drag.js）。開いているタブの塗りは残し、枠で示す */
+.doc-tab-item[data-selected="true"] {
+  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-primary);
+}
+
+.doc-tab-item[data-selected="true"]:not(:has(.doc-tab-row[aria-current])) {
+  background-color: var(--md-sys-color-surface-container-highest);
+}
+
+.doc-tab-row {
+  grid-template-columns: var(--space-4) minmax(0, 1fr);
+  min-height: var(--space-9);
+}
+
+.doc-tab-row:focus-visible,
+.doc-tab-menu:focus-visible {
+  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+}
+
+.doc-tab-menu {
+  width: var(--space-8);
+  height: var(--space-9);
+}
+
+/* ドラッグ中（ui/rail-drag.js）。運ぶ行は一覧から抜き、落とす位置に空きを開ける */
 .doc-tab-item.dragging {
-  /* ドラッグ元のスペースを詰め、挿入先に空きを表示する */
   position: absolute;
   opacity: 0;
   pointer-events: none;
 }
 
-/* ドラッグ中の行の複製。⋮ まで含めて右端が切れないようにする */
-.rail-drag-ghost {
-  position: fixed;
-  /* コンパクト幅のドロワー（40）より手前に出す。 */
-  z-index: 50;
-  pointer-events: none;
-  opacity: 0.96;
-  background-color: var(--md-sys-color-surface-container-highest);
-  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-primary);
+.rail-drop-gap {
+  flex: none;
 }
 
 .rail-ghost-target {
   opacity: 0;
 }
 
-.rail-drop-gap {
-  box-sizing: content-box;
-  height: calc(var(--rail-gap-height) + var(--rail-gap-rows) * var(--rail-tab-gap));
+/* ポインターに付いて動く行の複製。コンパクト幅のドロワー（z-index 40）より手前 */
+.rail-drag-ghost {
+  position: fixed;
+  z-index: 50;
+  margin: 0;
+  list-style: none;
+  pointer-events: none;
+  opacity: 0.96;
+  background-color: var(--md-sys-color-surface-container-highest);
+  box-shadow:
+    inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-primary),
+    var(--md-sys-elevation-2);
+}
+
+/* 複数のタブを運ぶときは、数を右上に出す */
+.rail-drag-ghost[data-count]::before {
+  position: absolute;
+  top: calc(-1 * var(--space-2));
+  right: calc(-1 * var(--space-1));
+  min-width: var(--space-5);
+  padding: 0 var(--space-1);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: var(--space-5);
+  text-align: center;
+  content: attr(data-count);
 }
 
 body.rail-tab-dragging,
@@ -597,22 +630,8 @@ body.rail-tab-dragging * {
   overflow-anchor: none;
 }
 
-.doc-tab-row {
-  grid-template-columns: var(--space-4) minmax(0, 1fr);
-  min-height: var(--space-9);
-}
-
-.doc-tab-row:focus-visible {
-  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
-}
-
-.doc-tab-menu {
-  width: var(--space-8);
-  height: var(--space-9);
-}
-
-.doc-tab-menu:focus-visible {
-  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+.menu-icon-vertical {
+  rotate: 90deg;
 }
 
 .doc-name {
@@ -672,6 +691,16 @@ body.rail-tab-dragging * {
   cursor: pointer;
 }
 
+/* 閲覧／編集の切り替え（Android 版だけに出す）。スイッチは行の右端 */
+.edit-mode-toggle .settings-switch {
+  margin-left: auto;
+}
+
+/* .rail-action の display: flex が hidden 属性に勝つので、明示して隠す */
+.edit-mode-toggle[hidden] {
+  display: none;
+}
+
 .vault-status {
   display: flex;
   align-items: center;
@@ -726,6 +755,10 @@ body.rail-tab-dragging * {
   font-weight: var(--md-sys-typescale-label-small-weight);
   line-height: var(--md-sys-typescale-label-small-line-height);
   letter-spacing: var(--md-sys-typescale-label-small-tracking);
+}
+
+.drawer-close {
+  display: none;
 }
 
 .drawer-scrim {
@@ -834,8 +867,39 @@ body.rail-tab-dragging * {
   box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-outline-variant);
 }
 
-[aria-expanded="false"] > .tab-search-close-icon,
-[aria-expanded="true"] > .tab-search-open-icon {
+/* タブ検索を開いている間、虫眼鏡は × に変えず「押されている」見た目にする
+   （× は入力欄の中身を消すボタンだけにして、取り違えないようにする） */
+#toggle-tab-search[aria-expanded="true"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+/* ---------- 検索欄の中身を消すボタン（ui/search-clear.js） ---------- */
+
+.search-clear {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-8);
+  height: var(--space-8);
+  padding: 0;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+}
+
+.search-clear .icon {
+  width: var(--md-sys-size-icon-small);
+  height: var(--md-sys-size-icon-small);
+}
+
+.search-clear:hover {
+  color: var(--md-sys-color-on-surface);
+}
+
+.search-clear[hidden] {
   display: none;
 }
 
@@ -852,6 +916,12 @@ body.rail-tab-dragging * {
 
 .tab-search-input:focus-visible {
   outline: none;
+}
+
+/* Choosing a result with ↑↓ (ui/tab-search.js): the keys go to the results,
+   so the text cursor is not shown until typing goes back to the text. */
+.tab-search[data-browsing="true"] .tab-search-input {
+  caret-color: transparent;
 }
 
 .tab-search-count {
@@ -883,25 +953,18 @@ body.rail-tab-dragging * {
 }
 
 .tab-search-panel {
-  --tab-search-panel-padding: var(--space-2);
-  --tab-search-panel-radius: calc(var(--space-12) / 2);
-  --tab-search-panel-border: var(--md-sys-size-hairline);
-  --tab-search-panel-inner-radius: max(
-    0px,
-    calc(var(--tab-search-panel-radius) - var(--tab-search-panel-padding) - var(--tab-search-panel-border))
-  );
   position: absolute;
   top: calc(100% + var(--space-2));
   inset-inline: 0;
   z-index: 2;
   display: flex;
   flex-direction: column;
-  max-height: min(52dvh, 24rem);
-  padding: var(--tab-search-panel-padding);
+  max-height: var(--nt-search-panel-max-height);
+  padding: var(--space-2);
   overflow: hidden;
-  border: var(--tab-search-panel-border) solid var(--md-sys-color-outline-variant);
+  border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
   /* Keep the same curvature as the pill-shaped search field above. */
-  border-radius: var(--tab-search-panel-radius);
+  border-radius: calc(var(--space-12) / 2);
   background: var(--md-sys-color-surface-container);
   box-shadow: var(--md-sys-elevation-2);
   animation: tab-search-panel-enter var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
@@ -931,8 +994,8 @@ body.rail-tab-dragging * {
   display: flex;
   flex: none;
   gap: var(--space-1);
-  margin-bottom: var(--tab-search-panel-padding);
-  padding: 0;
+  margin-bottom: var(--space-2);
+  padding: var(--space-0-5);
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -949,7 +1012,7 @@ body.rail-tab-dragging * {
   gap: var(--space-2);
   max-width: 100%;
   min-height: var(--space-8);
-  padding: var(--tab-search-panel-padding);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--md-sys-shape-corner-full);
   background: transparent;
@@ -1001,11 +1064,10 @@ body.rail-tab-dragging * {
 
 .tab-search-results {
   display: grid;
-  row-gap: var(--space-1);
   min-height: 0;
   margin: 0;
-  padding: 0;
-  border-radius: var(--tab-search-panel-inner-radius);
+  /* The bottom gap under the last result matches the row's side inset. */
+  padding: 0 0 var(--space-1-5);
   overflow: auto;
   overscroll-behavior: contain;
   list-style: none;
@@ -1016,21 +1078,26 @@ body.rail-tab-dragging * {
   gap: var(--space-1);
   width: 100%;
   min-width: 0;
-  padding: 0;
+  padding: var(--space-0-5) var(--space-2);
   border: 0;
-  border-radius: var(--tab-search-panel-inner-radius);
+  border-radius: var(--md-sys-shape-corner-small);
   background: transparent;
   color: var(--md-sys-color-on-surface);
   text-align: start;
   cursor: pointer;
 }
 
-.tab-search-result:focus-visible {
-  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+.tab-search-result:hover {
+  background: var(--md-sys-color-surface-container-highest);
 }
 
-.tab-search-result[aria-current="true"]:focus-visible {
-  outline: none;
+/* The chosen result is framed, in the text color so it reads in light and dark. */
+.tab-search-result[aria-current="true"] .tab-search-preview {
+  box-shadow: inset 0 0 0 var(--nt-search-current-outline) var(--md-sys-color-on-surface);
+}
+
+.tab-search-result:focus-visible {
+  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
 }
 
 .tab-search-line-content {
@@ -1045,7 +1112,7 @@ body.rail-tab-dragging * {
   column-gap: var(--space-2);
   min-width: 0;
   padding: var(--space-1) var(--space-2);
-  border-radius: inherit;
+  border-radius: var(--md-sys-shape-corner-extra-small);
   background: var(--md-sys-color-surface-container-lowest);
   color: var(--md-sys-color-on-surface-variant);
   font-size: var(--md-sys-typescale-body-small-size);
@@ -1087,37 +1154,40 @@ body.rail-tab-dragging * {
   cursor: default;
 }
 
-.tab-search-result[aria-current="true"] .tab-search-preview {
-  box-shadow: inset 0 0 0 2px black;
-}
-
-@media (prefers-color-scheme: dark) {
-  .tab-search-result[aria-current="true"] .tab-search-preview {
-    box-shadow: inset 0 0 0 2px white;
-  }
-}
-
-.tab-search:has(.tab-search-input:focus, .tab-search-result-tab:focus) .tab-search-result[aria-current="true"] .tab-search-preview {
-  box-shadow: none;
-}
-
-.tab-search-mark {
-  border-radius: var(--md-sys-shape-corner-extra-small);
-  background: var(--nt-color-search-current);
-  color: var(--nt-color-search-on-current);
-}
-
+/* While composing on a wrapped line, the text being composed is shown by
+   Monaco's own rendered lines (ui/monaco-wrap.js); the textarea stays
+   invisible so it does not draw over them. */
 .nt-wrapped-ime .inputarea.ime-input {
   color: transparent !important;
   background-color: transparent !important;
 }
 
+.tab-search-mark,
 .monaco-editor .view-lines .tab-search-match {
   border-radius: var(--md-sys-shape-corner-extra-small);
   background: var(--nt-color-search-match);
   color: var(--nt-color-search-on-match);
 }
 
+/* A described key ("a: b":, ui/described-key.js), on a line not being
+   edited: the quotes take no room, ": " is faint like the ":" after a key and
+   the description reads as a value, in the colors ui/monaco-theme.js gives
+   them. A line being edited is drawn as Monaco draws it. */
+.monaco-editor .view-lines .nt-dk-sep {
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: normal;
+}
+
+.monaco-editor .view-lines .nt-dk-desc {
+  color: var(--md-sys-color-on-surface);
+  font-weight: normal;
+}
+
+.monaco-editor .view-lines .nt-dk-hidden {
+  font-size: 0;
+}
+
+.tab-search-result[aria-current="true"] .tab-search-mark,
 .monaco-editor .view-lines .tab-search-match-current {
   border-radius: var(--md-sys-shape-corner-extra-small);
   background: var(--nt-color-search-current);
@@ -1140,40 +1210,89 @@ body.rail-tab-dragging * {
   display: none;
 }
 
-.save-indicator {
-  flex: none;
-  width: var(--md-sys-size-indicator);
-  height: var(--md-sys-size-indicator);
-  border-radius: var(--md-sys-shape-corner-full);
-  background: var(--md-sys-color-outline);
+/* ---------- Save icon (ui/save-icon.js) ----------
+   本体は白黒。data-icon: sync（フォルダ）/ disk（このブラウザ）。
+   data-save: saved は右下に緑の ✓ バッジ、pending / saving は動き、
+   unsynced / error は赤の × バッジ。 */
+
+/* 文字やほかのアイコンより目立たないよう、標準より少し小さく描く */
+.save-icon {
+  width: calc(var(--md-sys-size-icon-small) - 2px);
+  height: calc(var(--md-sys-size-icon-small) - 2px);
 }
 
-[data-save="saved"] > .save-indicator {
-  background: var(--md-sys-color-success);
+.save-status .save-icon {
+  width: calc(var(--md-sys-size-icon) - 6px);
+  height: calc(var(--md-sys-size-icon) - 6px);
 }
 
-/* 未保存（編集が止まるのを待っている）: 中抜きの丸 */
-[data-save="pending"] > .save-indicator {
-  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-on-surface-variant);
-  background: transparent;
+/* 種類（同期の矢印かフロッピーか）と、バッジのあるなしで描く部分を選ぶ */
+.save-icon-sync,
+.save-icon-disk,
+.save-icon-cut,
+.save-icon-badge {
+  display: none;
 }
 
-[data-save="saving"] > .save-indicator {
-  background: var(--md-sys-color-secondary);
-  animation: pulse var(--md-sys-motion-duration-long2) var(--md-sys-motion-easing-standard) infinite alternate;
+[data-icon="sync"] > .save-icon .save-icon-sync,
+[data-icon="disk"] > .save-icon .save-icon-disk,
+[data-save="saved"] > .save-icon .save-icon-cut,
+[data-save="unsynced"] > .save-icon .save-icon-cut,
+[data-save="error"] > .save-icon .save-icon-cut,
+[data-save="saved"] > .save-icon .save-icon-check,
+[data-save="unsynced"] > .save-icon .save-icon-cross,
+[data-save="error"] > .save-icon .save-icon-cross {
+  display: inline;
 }
 
-/* 未同期（フォルダに書けず、ブラウザに控えた）: 赤の中抜きの丸 */
-[data-save="unsynced"] > .save-indicator {
-  background: transparent;
-  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--nt-color-status-error);
-  animation: none;
+/* バッジのあるときは、削った方の本体だけを出す */
+[data-save="saved"] > .save-icon .save-icon-plain,
+[data-save="unsynced"] > .save-icon .save-icon-plain,
+[data-save="error"] > .save-icon .save-icon-plain {
+  display: none;
 }
 
-[data-save="error"] > .save-indicator {
-  background: var(--nt-color-status-error);
-  box-shadow: none;
-  animation: none;
+/* バッジだけに色を付ける。本体は白黒のまま */
+.save-icon-badge {
+  stroke: none;
+}
+
+.save-icon-check {
+  fill: var(--md-sys-color-success);
+}
+
+.save-icon-cross {
+  fill: var(--nt-color-status-error);
+}
+
+/* 同期中: 矢印が回る */
+.save-icon-arrows {
+  transform-origin: 12px 12px;
+}
+
+[data-save="pending"] > .save-icon .save-icon-arrows,
+[data-save="saving"] > .save-icon .save-icon-arrows {
+  animation: spin calc(var(--md-sys-motion-duration-long2) * 1.5) linear infinite;
+}
+
+/* 保存中: ディスクが下から塗られていく */
+.save-icon-fill {
+  fill: currentColor;
+  fill-opacity: 0.35;
+  stroke: none;
+  transform: scaleY(0);
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+
+[data-save="pending"] > .save-icon .save-icon-fill,
+[data-save="saving"] > .save-icon .save-icon-fill {
+  animation: save-icon-fill calc(var(--md-sys-motion-duration-long2) * 1.5) var(--md-sys-motion-easing-standard) infinite;
+}
+
+@keyframes save-icon-fill {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
 }
 
 @keyframes pulse {
@@ -1185,27 +1304,25 @@ body.rail-tab-dragging * {
 /* ---------- Tabs (M3 primary tabs, scrollable) ---------- */
 
 .tab-strip {
+  position: relative;
   display: flex;
   flex: none;
-  align-items: stretch;
+  align-items: center;
   min-width: 0;
   border-bottom: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
 }
 
 .tabs {
   display: flex;
-  flex: 1 1 0;
+  flex: 0 1 auto;
   align-items: stretch;
   min-width: 0;
   padding-inline: var(--space-2);
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.tabs::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--md-sys-color-outline-variant) transparent;
 }
 
 .tab-item {
@@ -1317,8 +1434,6 @@ body.tab-dragging .tab-more {
 }
 
 .add-tab-btn {
-  align-self: center;
-  flex: none;
   margin-inline: var(--space-2);
 }
 
@@ -1329,10 +1444,6 @@ body.tab-dragging * {
 }
 
 /* ---------- Pasted images ---------- */
-
-.monaco-editor .note-image-metadata {
-  display: none;
-}
 
 .note-image-zone {
   width: 100%;
@@ -1392,19 +1503,14 @@ body.tab-dragging * {
   border: 0;
 }
 
-.note-image:has(:focus-visible) :is(.note-image-delete, .note-image-resize),
-body.image-resizing .note-image:focus-within :is(.note-image-delete, .note-image-resize) {
+/* The controls show while the image is selected, and under the mouse where
+   there is one (touch screens only select). */
+.note-image:focus-within :is(.note-image-delete, .note-image-resize) {
   visibility: visible;
 }
 
 @media (any-hover: hover) {
   .note-image:hover :is(.note-image-delete, .note-image-resize) {
-    visibility: visible;
-  }
-}
-
-@media (any-hover: none), (any-pointer: coarse) {
-  .note-image:focus-within :is(.note-image-delete, .note-image-resize) {
     visibility: visible;
   }
 }
@@ -1482,8 +1588,7 @@ body.image-resizing * {
   flex: 1;
   width: 100%;
   min-height: 0;
-  background: var(--nt-editor-bg, var(--md-sys-color-surface-container-lowest));
-  color: var(--nt-editor-fg, var(--md-sys-color-on-surface));
+  background: var(--md-sys-color-surface-container-lowest);
   overflow: hidden;
 }
 
@@ -1571,17 +1676,119 @@ body.image-resizing * {
   flex: 1;
 }
 
-.status-validation {
+/* ---------- YAML のエラー（☒ 件数と、上に開く一覧） ---------- */
+
+.problems {
+  position: relative;
+  display: flex;
+}
+
+.problems-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.problems-btn .icon {
+  width: var(--md-sys-size-icon-small);
+  height: var(--md-sys-size-icon-small);
+}
+
+.problems-btn:hover,
+.problems-btn[aria-expanded="true"] {
+  background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
-  white-space: nowrap;
 }
 
-#status-validation[data-state="ok"] {
-  color: var(--md-sys-color-success);
-}
-
-#status-validation[data-state="error"] {
+.problems-btn:not([data-count="0"]) {
   color: var(--nt-color-status-error);
+}
+
+.problems-btn[hidden],
+.problems-panel[hidden],
+.problems-empty[hidden] {
+  display: none;
+}
+
+.problems-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-1));
+  z-index: 20;
+  width: min(28rem, calc(100vw - var(--space-8)));
+  max-height: var(--nt-search-panel-max-height);
+  padding: var(--space-2) 0;
+  overflow-y: auto;
+  border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-surface-container);
+  box-shadow: var(--md-sys-elevation-2);
+  animation: problems-panel-enter var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+@keyframes problems-panel-enter {
+  from { opacity: 0; transform: translateY(var(--space-1)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.problems-title {
+  margin: 0;
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: var(--md-sys-typescale-label-medium-weight);
+  line-height: var(--md-sys-typescale-label-medium-line-height);
+}
+
+.problems-empty {
+  margin: 0;
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  color: var(--md-sys-color-on-surface);
+}
+
+.problems-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problems-item {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problems-item:hover,
+.problems-item:focus-visible {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) calc(var(--md-sys-state-hover-opacity) * 100%), transparent);
+}
+
+/* 一覧は端で切れるので、フォーカスの枠は内側に描く */
+.problems-item:focus-visible {
+  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+}
+
+.problems-where {
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .save-details-list {
@@ -1952,6 +2159,227 @@ body.image-resizing * {
   line-height: var(--md-sys-typescale-prose-line-height);
 }
 
+/* Settings (ui/settings.js). Colors are M3 roles only, so a theme that sets
+   the roles restyles it. */
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-heading {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-large-size);
+  font-weight: var(--md-sys-typescale-label-large-weight);
+  letter-spacing: var(--md-sys-typescale-label-large-tracking);
+  line-height: var(--md-sys-typescale-label-large-line-height);
+}
+
+.settings-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  cursor: pointer;
+}
+
+.settings-toggle[data-disabled="true"] {
+  cursor: default;
+}
+
+.settings-toggle[data-disabled="true"] .settings-toggle-copy {
+  opacity: var(--md-sys-state-disabled-opacity);
+}
+
+.settings-toggle-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+/* 選択肢から選ぶ設定（Enter で「: 」を付けるか） */
+.settings-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+
+.settings-choice[data-disabled="true"] {
+  opacity: var(--md-sys-state-disabled-opacity);
+}
+
+.settings-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: var(--md-sys-typescale-body-medium-line-height);
+  cursor: pointer;
+}
+
+.settings-choice[data-disabled="true"] .settings-option {
+  cursor: default;
+}
+
+.settings-option input {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin: 0.25em 0 0;
+  accent-color: var(--md-sys-color-primary);
+}
+
+.settings-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.settings-toggle-label {
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-large-size);
+  line-height: var(--md-sys-typescale-body-large-line-height);
+}
+
+.settings-toggle-note {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-size);
+  line-height: var(--md-sys-typescale-prose-line-height);
+}
+
+/* 「AI と連携する」: ターミナルで打つ 1 行と、接続の確認 */
+.settings-ai-status {
+  margin: 0;
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: var(--md-sys-typescale-prose-line-height);
+  overflow-wrap: anywhere;
+}
+
+.settings-ai-status:empty {
+  display: none;
+}
+
+.settings-ai[data-state="vault"] .settings-ai-status {
+  color: var(--md-sys-color-primary);
+}
+
+.settings-ai[data-state="failed"] .settings-ai-status {
+  color: var(--md-sys-color-error);
+}
+
+.settings-ai-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-ai-setup a {
+  color: var(--md-sys-color-primary);
+}
+
+.settings-ai[data-state="vault"] .settings-ai-setup,
+.settings-ai[data-state="connected"] .settings-ai-setup {
+  display: none;
+}
+
+.settings-command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-3);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.settings-command-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--md-ref-typeface-mono);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.settings-ai-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.settings-ai[data-state="vault"] .settings-ai-actions,
+.settings-ai[data-state="connected"] .settings-ai-actions {
+  display: none;
+}
+
+/* M3 switch on a checkbox: the handle grows and moves right when on. */
+.settings-switch {
+  --switch-inner: calc(var(--md-sys-size-switch-track-height) - 2 * var(--md-sys-size-switch-outline));
+  position: relative;
+  flex: none;
+  width: var(--md-sys-size-switch-track-width);
+  height: var(--md-sys-size-switch-track-height);
+  margin: 0;
+  border: var(--md-sys-size-switch-outline) solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-surface-container-highest);
+  cursor: pointer;
+  appearance: none;
+  transition:
+    background var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+.settings-switch::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc((var(--switch-inner) - var(--md-sys-size-switch-handle)) / 2);
+  width: var(--md-sys-size-switch-handle);
+  height: var(--md-sys-size-switch-handle);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-outline);
+  transform: translateY(-50%);
+  transition:
+    left var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    width var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    height var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+    background var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+.settings-switch:checked {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-primary);
+}
+
+.settings-switch:checked::before {
+  left: calc(
+    var(--md-sys-size-switch-track-width) - 2 * var(--md-sys-size-switch-outline)
+    - (var(--switch-inner) - var(--md-sys-size-switch-handle-selected)) / 2
+    - var(--md-sys-size-switch-handle-selected)
+  );
+  width: var(--md-sys-size-switch-handle-selected);
+  height: var(--md-sys-size-switch-handle-selected);
+  background: var(--md-sys-color-on-primary);
+}
+
+.settings-switch:disabled {
+  opacity: var(--md-sys-state-disabled-opacity);
+  cursor: default;
+}
+
+.settings-switch:focus-visible {
+  outline: var(--md-sys-state-focus-indicator-thickness) solid var(--md-sys-state-focus-indicator-color);
+  outline-offset: var(--md-sys-state-focus-indicator-outer-offset);
+}
+
 /* Save location */
 
 .location-bases {
@@ -2050,173 +2478,6 @@ body.image-resizing * {
 
 .text-field input:focus + label {
   color: var(--md-sys-color-primary);
-}
-
-/* Settings */
-
-.settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.settings-heading {
-  margin: 0;
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-label-large-size);
-  font-weight: var(--md-sys-typescale-label-large-weight);
-  letter-spacing: var(--md-sys-typescale-label-large-tracking);
-}
-
-.settings-toggle {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  cursor: pointer;
-}
-
-.settings-toggle[data-disabled="true"] {
-  cursor: default;
-}
-
-.settings-toggle[data-disabled="true"] .settings-toggle-copy {
-  opacity: var(--md-sys-state-disabled-opacity);
-}
-
-.settings-switch:disabled {
-  cursor: default;
-}
-
-.settings-toggle-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  min-width: 0;
-}
-
-.settings-toggle-label {
-  color: var(--md-sys-color-on-surface);
-  font-size: var(--md-sys-typescale-body-medium-size);
-  line-height: var(--md-sys-typescale-body-medium-line-height);
-}
-
-.settings-toggle-note {
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-body-small-size);
-  line-height: var(--md-sys-typescale-prose-line-height);
-}
-
-.settings-switch {
-  position: relative;
-  flex: none;
-  width: var(--space-12);
-  height: var(--space-7);
-  margin: 0;
-  border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline);
-  border-radius: var(--md-sys-shape-corner-full);
-  outline: 0;
-  background: var(--md-sys-color-surface-container-highest);
-  cursor: pointer;
-  appearance: none;
-  transition:
-    background var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
-    border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
-}
-
-.settings-switch::before {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: var(--space-1);
-  width: var(--space-5);
-  height: var(--space-5);
-  border-radius: var(--md-sys-shape-corner-full);
-  background: var(--md-sys-color-outline);
-  transform: translateY(-50%);
-  transition:
-    transform var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-emphasized-decelerate),
-    background var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
-}
-
-.settings-switch:checked {
-  border-color: var(--md-sys-color-primary);
-  background: var(--md-sys-color-primary);
-}
-
-.settings-switch:checked::before {
-  background: var(--md-sys-color-on-primary);
-  transform: translate(calc(var(--space-12) - var(--space-5) - var(--space-2) - 2px), -50%);
-}
-
-.settings-switch:focus-visible {
-  outline: var(--md-sys-state-focus-indicator-thickness) solid var(--md-sys-state-focus-indicator-color);
-  outline-offset: var(--md-sys-state-focus-indicator-outer-offset);
-}
-
-.settings-field-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.settings-field-row label {
-  flex: 1;
-  color: var(--md-sys-color-on-surface);
-  font-size: var(--md-sys-typescale-body-medium-size);
-  line-height: var(--md-sys-typescale-body-medium-line-height);
-}
-
-.settings-number {
-  width: var(--space-16);
-  min-height: var(--space-8);
-  padding-inline: var(--space-2);
-  border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline);
-  border-radius: var(--md-sys-shape-corner-extra-small);
-  background: var(--md-sys-color-surface-container-lowest);
-  color: var(--md-sys-color-on-surface);
-  font: inherit;
-}
-
-.settings-number:disabled {
-  opacity: var(--md-sys-state-disabled-opacity);
-}
-
-.settings-color {
-  flex: none;
-  width: var(--space-12);
-  height: var(--space-8);
-  padding: 0;
-  border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline);
-  border-radius: var(--md-sys-shape-corner-extra-small);
-  background: transparent;
-  cursor: pointer;
-}
-
-.settings-color::-webkit-color-swatch-wrapper {
-  padding: var(--space-0-5);
-}
-
-.settings-color::-webkit-color-swatch {
-  border: 0;
-  border-radius: var(--md-sys-shape-corner-extra-small);
-}
-
-.settings-color:focus-visible {
-  outline: var(--md-sys-state-focus-indicator-thickness) solid var(--md-sys-state-focus-indicator-color);
-  outline-offset: var(--md-sys-state-focus-indicator-outer-offset);
-}
-
-.settings-reset {
-  flex: none;
-  min-height: var(--md-sys-size-control-small);
-  padding: 0 var(--space-2);
-  font-size: var(--md-sys-typescale-label-medium-size);
-}
-
-.settings-reset[disabled] {
-  opacity: var(--md-sys-state-disabled-opacity);
-  cursor: default;
 }
 
 /* Image preview */
@@ -2332,14 +2593,32 @@ kbd {
 
 /* ---------- Window size classes ---------- */
 
-/* Expanded (840+): standard drawer, can be collapsed */
+/* Expanded (840+): standard drawer, can be collapsed.
+   折りたたむと列の幅が 0 まで縮み、一覧は同じ時間で左へ滑って出ていく
+   （一覧の右端が列の境目に付いたまま動く）。動かすのはボタンで開け閉めしたときだけ
+   （data-rail-motion。読み込み直したときは動かさない）。 */
 @media (min-width: 840px) {
+  .doc-rail {
+    width: var(--nt-drawer-width);
+  }
+
   .app[data-rail="closed"] {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 0 minmax(0, 1fr);
   }
 
   .app[data-rail="closed"] .doc-rail {
-    display: none;
+    transform: translateX(-100%);
+    visibility: hidden;
+  }
+
+  .app[data-rail-motion="on"] {
+    transition: grid-template-columns var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate);
+  }
+
+  .app[data-rail-motion="on"] .doc-rail {
+    transition:
+      transform var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate),
+      visibility var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-standard);
   }
 }
 
@@ -2372,6 +2651,10 @@ kbd {
   .app[data-view="doc"][data-drawer="open"] .doc-rail {
     transform: translateX(0);
     visibility: visible;
+  }
+
+  .app[data-view="doc"][data-drawer="open"] .drawer-close {
+    display: grid;
   }
 
   .drawer-scrim {
@@ -2452,7 +2735,14 @@ kbd {
 /* Reduced motion: tokens.css sets every --md-sys-motion-duration-* to 0. */
 @media (prefers-reduced-motion: reduce) {
   .spinner,
-  [data-save="saving"] > .save-indicator {
-    animation: none;
+  .save-icon-arrows,
+  .save-icon-fill {
+    animation: none !important;
+  }
+
+  /* 動かさない代わりに、塗りを半分で止めて「保存中」を見せる */
+  [data-save="pending"] > .save-icon .save-icon-fill,
+  [data-save="saving"] > .save-icon .save-icon-fill {
+    transform: scaleY(0.5);
   }
 }

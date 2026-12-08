@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { detectPlatform, formatKeys, isMac } = require("../../ui/keys.js");
+const { detectPlatform, formatKeys, isMac, modifiers } = require("../../ui/keys.js");
 
 test("detectPlatform prefers userAgentData, then platform, then userAgent", () => {
   assert.equal(detectPlatform({ userAgentData: { platform: "macOS" } }), "mac");
@@ -44,4 +44,64 @@ test("formatKeys leaves single keys as they are", () => {
 test("isMac is true only for macOS", () => {
   assert.equal(isMac("mac"), true);
   assert.equal(isMac("windows"), false);
+});
+
+// meta, ctrl, alt, shift の 16 通りすべて
+function allCombos() {
+  const out = [];
+  for (let n = 0; n < 16; n++) {
+    out.push({
+      metaKey: Boolean(n & 1),
+      ctrlKey: Boolean(n & 2),
+      altKey: Boolean(n & 4),
+      shiftKey: Boolean(n & 8),
+    });
+  }
+  return out;
+}
+
+test("modifiers names the held modifiers, treating meta and ctrl alike", () => {
+  assert.equal(modifiers({}), "");
+  assert.equal(modifiers({ metaKey: true }), "Mod");
+  assert.equal(modifiers({ ctrlKey: true }), "Mod");
+  assert.equal(modifiers({ metaKey: true, ctrlKey: true }), "Mod");
+  assert.equal(modifiers({ altKey: true }), "Alt");
+  assert.equal(modifiers({ shiftKey: true }), "Shift");
+  assert.equal(modifiers({ ctrlKey: true, shiftKey: true }), "Mod+Shift");
+  assert.equal(modifiers({ metaKey: true, altKey: true }), "Mod+Alt");
+  assert.equal(modifiers({ altKey: true, shiftKey: true }), "Alt+Shift");
+  assert.equal(
+    modifiers({ metaKey: true, altKey: true, shiftKey: true }),
+    "Mod+Alt+Shift"
+  );
+});
+
+test("modifiers matches the old hand-written checks on all 16 combinations", () => {
+  for (const e of allCombos()) {
+    const label = JSON.stringify(e);
+    // ⌘/Ctrl だけ（Alt・Shift なし）
+    assert.equal(
+      modifiers(e) === "Mod",
+      (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey,
+      label
+    );
+    // Alt だけ
+    assert.equal(
+      modifiers(e) === "Alt",
+      e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey,
+      label
+    );
+    // 何も押していない
+    assert.equal(
+      modifiers(e) === "",
+      !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey,
+      label
+    );
+    // ⌘/Ctrl/Alt なし（Shift は問わない）
+    assert.equal(
+      ["", "Shift"].includes(modifiers(e)),
+      !e.metaKey && !e.ctrlKey && !e.altKey,
+      label
+    );
+  }
 });

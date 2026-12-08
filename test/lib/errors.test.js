@@ -136,7 +136,53 @@ test("installGlobalHandlers routes error and unhandledrejection to reportError",
   assert.equal(errEvent.defaultPrevented, false);
 });
 
+test("isMonacoCancellation matches only Monaco's Canceled error", () => {
+  const c = new Error("Canceled");
+  c.name = "Canceled";
+  assert.equal(E.isMonacoCancellation(c), true);
+  assert.equal(E.isMonacoCancellation(new Error("Canceled")), false);
+  const other = new Error("boom");
+  other.name = "Canceled";
+  assert.equal(E.isMonacoCancellation(other), false);
+  assert.equal(E.isMonacoCancellation("Canceled"), false);
+  assert.equal(E.isMonacoCancellation(null), false);
+});
+
+test("installGlobalHandlers ignore option skips and prevents default only for ignored rejections", (t) => {
+  t.mock.method(console, "error", () => {});
+  const target = new EventTarget();
+  const seen = [];
+  const off = E.onError((e) => seen.push(e));
+  E.installGlobalHandlers(target, "page", { ignore: E.isMonacoCancellation });
+  const cancel = new Error("Canceled");
+  cancel.name = "Canceled";
+  const a = new Event("unhandledrejection", { cancelable: true });
+  a.reason = cancel;
+  target.dispatchEvent(a);
+  const b = new Event("unhandledrejection", { cancelable: true });
+  b.reason = new Error("real");
+  target.dispatchEvent(b);
+  off();
+  assert.equal(a.defaultPrevented, true);
+  assert.equal(b.defaultPrevented, false);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].message, "real");
+});
+
 test("api is exposed on globalThis.NT", () => {
   assert.equal(globalThis.NT.AppError, E.AppError);
   assert.equal(typeof globalThis.NT.reportError, "function");
+});
+
+test("toAppError keeps the host's own code as hostCode", () => {
+  const e = E.toAppError({ ok: false, error: { code: "CONFLICT", message: "x" } });
+  assert.equal(e.code, "PROTOCOL");
+  assert.equal(e.hostCode, "CONFLICT");
+  assert.equal(E.toAppError({ ok: false, error: { code: "TIMEOUT", message: "x" } }).hostCode, "TIMEOUT");
+});
+
+test("hostCode is undefined when the error is not from a host result", () => {
+  assert.equal(E.toAppError(new Error("boom")).hostCode, undefined);
+  assert.equal(new E.AppError("PROTOCOL", "x").hostCode, undefined);
+  assert.equal(E.toAppError({ ok: false, error: { message: "no code" } }).hostCode, undefined);
 });

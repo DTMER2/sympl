@@ -2,47 +2,10 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { colonEdit, keySeparator, isBlockEntry } = require("../../lib/yaml-colon.js");
-const yaml = require("../../vendor/js-yaml/js-yaml.min.js");
-
-test("Enter assistance accepts a fresh Japanese label or a key in an empty list item", () => {
-  assert.equal(keySeparator("", "定義"), ": ");
-  assert.equal(keySeparator("    - ", "CD4陽性"), ": ");
-  for (const [prefix, text] of [
-    ["本文", "定義"], ["メモ: ", "定義"], ["", "plain"],
-    ["", "説明します。"], ["", "12：30"], ["", "＃メモ"], ["", ""],
-  ]) {
-    assert.equal(keySeparator(prefix, text), null);
-  }
-});
-
-test("input assistance checks that the candidate starts an actual block entry", () => {
-  assert.equal(isBlockEntry("定義: []", yaml, "定義"), true);
-  assert.equal(isBlockEntry("資料:\r\n    - 定義: []", yaml, "定義"), true);
-  assert.equal(isBlockEntry("資料:\n    - []", yaml), true);
-  for (const source of [
-    "メモ: |\n    定義: []", "メモ: >-\n    定義: []",
-    "メモ: [\n    定義: []", "メモ: '未確定\n    定義: []",
-    "定義: 既存\n定義: []",
-  ]) {
-    assert.equal(isBlockEntry(source, yaml, "定義"), false, source);
-  }
-  assert.equal(isBlockEntry("メモ: |\n    - []", yaml), false);
-  assert.equal(isBlockEntry("メモ: |\n    本文\n- []", yaml), false);
-});
+const { colonEdit } = require("../../lib/yaml-colon.js");
 
 // column is 1-based and sits just after the typed "："
 const typed = (line) => colonEdit(line, line.length + 1);
-
-test("half-width colon conversion is opt-in and leaves URL separators alone", () => {
-  assert.deepEqual(colonEdit("定義:", 4, { halfWidth: true }), {
-    startColumn: 3, endColumn: 4, text: ": ",
-  });
-  assert.equal(colonEdit("定義:", 4), null);
-  assert.equal(colonEdit("https://example.com", 7, { halfWidth: true }), null);
-  assert.equal(colonEdit("https:", 7, { halfWidth: true }), null);
-  assert.equal(colonEdit("定義: ", 4, { halfWidth: true }), null);
-});
 
 test("a full-width colon after a key becomes ': '", () => {
   assert.deepEqual(typed("定義："), { startColumn: 3, endColumn: 4, text: ": " });
@@ -63,6 +26,30 @@ test("a space already after the colon is kept", () => {
 test("half-width colons are left alone", () => {
   assert.equal(typed("定義:"), null);
   assert.equal(typed("url: https:"), null);
+});
+
+// 設定「半角『:』も変換する」（既定オフ）。DTMER2 の sympl PR #2 から
+test("with halfWidth, a half-width colon after a key becomes ': '", () => {
+  const half = (line) => colonEdit(line, line.length + 1, { halfWidth: true });
+  assert.deepEqual(half("定義:"), { startColumn: 3, endColumn: 4, text: ": " });
+  assert.equal(half("- CD4:").text, ": ");
+  // 全角は今までどおり
+  assert.equal(half("定義：").text, ": ");
+});
+
+test("with halfWidth, colons that are already YAML or not a key stay", () => {
+  const half = (line, column = line.length + 1) => colonEdit(line, column, { halfWidth: true });
+  // 後ろに空白があれば、もう YAML の区切り
+  assert.equal(half("定義: ", 4), null);
+  // URL の区切り
+  assert.equal(half("https:"), null);
+  assert.equal(half("HTTP:"), null);
+  assert.equal(half("https://example.com", 7), null);
+  assert.equal(half("mailto:"), null);
+  // 時刻、行の 2 つ目のコロン、コメント
+  assert.equal(half("12:"), null);
+  assert.equal(half("時刻: 12:"), null);
+  assert.equal(half("# メモ:"), null);
 });
 
 test("only the first colon on the line is a separator", () => {
@@ -165,4 +152,95 @@ test("keys quoted for another reason keep their quotes", () => {
   assert.equal(unquoted('"a: b"'), null);
   assert.equal(unquoted("'a: b':"), null);
   assert.equal(unquoted('"a: b": c'), null);
+});
+
+const { describedKey } = require("../../lib/yaml-colon.js");
+const parts = (line) => {
+  const found = describedKey(line);
+  if (!found) return null;
+  const out = {};
+  for (const [name, value] of Object.entries(found)) {
+    out[name] = Array.isArray(value) ? line.slice(...value) : value;
+  }
+  return out;
+};
+
+test("a described key is split into quotes, head, separator and description", () => {
+  assert.deepEqual(parts('    "鬱滞性乳腺炎: 乳汁が乳腺内に溜まる":'), {
+    lead: "    ",
+    open: '"',
+    head: "鬱滞性乳腺炎",
+    sep: ": ",
+    desc: "乳汁が乳腺内に溜まる",
+    close: '"',
+    colon: ":",
+  });
+  assert.deepEqual(describedKey('"a: b":'), {
+    lead: [0, 0],
+    open: [0, 1],
+    head: [1, 2],
+    sep: [2, 4],
+    desc: [4, 5],
+    close: [5, 6],
+    colon: [6, 7],
+  });
+});
+
+test("the first ': ' splits a described key; trailing spaces are ignored", () => {
+  const found = parts('  "a: b: c":   ');
+  assert.equal(found.head, "a");
+  assert.equal(found.desc, "b: c");
+  assert.equal(found.colon, ":");
+  assert.equal(parts('"a :  b":').head, "a ");
+  assert.equal(parts('"a :  b":').desc, " b");
+  assert.equal(parts('"a: x \\"b\\" c\\\\d":').desc, 'x \\"b\\" c\\\\d');
+  assert.equal(parts('"x\\"y: z":').head, 'x\\"y');
+});
+
+test("a described key in a list item keeps the list marker in front", () => {
+  assert.deepEqual(parts('- "a: b":'), {
+    lead: "- ",
+    open: '"',
+    head: "a",
+    sep: ": ",
+    desc: "b",
+    close: '"',
+    colon: ":",
+  });
+  assert.equal(parts('    - - "a: b":').lead, "    - - ");
+  assert.equal(parts('\t"a: b":').lead, "\t");
+});
+
+test("only keys quoteKeyEdit could have made are described keys", () => {
+  for (const line of ['"yes":', '"a:b":', '"a: b": c', '"a: b"', "'a: b':", '"a: |":', "a: b:", "a: b"]) {
+    assert.equal(describedKey(line), null, line);
+  }
+  // every key quoteKeyEdit makes is one
+  for (const line of ["a: b:", "    心不全: ポンプ機能の低下：", "  - a: x \"y\":"]) {
+    assert.ok(describedKey(quoteKeyEdit(line).text), line);
+  }
+});
+
+const { describedKeyClick } = require("../../lib/yaml-colon.js");
+
+test("a click next to a hidden quote moves inside the quotes", () => {
+  // '    "鬱滞: 乳汁":' — open quote col 5, head from col 6, close quote col 12, ':' col 13
+  const keyParts = describedKey('    "鬱滞: 乳汁":');
+  const headX = 70;
+  // before the opening quote, on the head → start of the head
+  assert.equal(describedKeyClick(keyParts, 5, 72, headX), 6);
+  assert.equal(describedKeyClick(keyParts, 5, 69, headX), 6);
+  // before the opening quote, clearly in the indent → left alone
+  assert.equal(describedKeyClick(keyParts, 5, 60, headX), null);
+  // between the closing quote and ':' → end of the description
+  assert.equal(describedKeyClick(keyParts, 13, 200, headX), 12);
+  // anywhere else, and after the final ':' → left alone
+  for (const column of [1, 6, 7, 12, 14]) assert.equal(describedKeyClick(keyParts, column, 200, headX), null, column);
+});
+
+test("a click on a top-level or list-item described key", () => {
+  assert.equal(describedKeyClick(describedKey('"a: b":'), 1, 0, 0), 2);
+  assert.equal(describedKeyClick(describedKey('"a: b":'), 7, 50, 0), 6);
+  assert.equal(describedKeyClick(describedKey('- "a: b":'), 3, 20, 20), 4);
+  assert.equal(describedKeyClick(describedKey('- "a: b":'), 9, 60, 20), 8);
 });

@@ -23,7 +23,7 @@ Chrome ウェブストアから入れます（限定公開。リンクは公開�
 
 ## AI との連携
 
-[sympl-host](https://github.com/lactam6/sympl-host) を入れると、ノートを PC のフォルダに YAML ファイルとして保存し、Claude Code などの AI から MCP で読み書きできます（macOS / Linux）。
+[sympl-host](https://github.com/lactam6/sympl-host) を入れると、ノートを PC のフォルダに YAML ファイルとして保存し、Claude Code などの AI から MCP で読み書きできます（macOS / Linux）。ターミナルで `npx sympl-host setup` を実行し、Sympl の「設定」の「AI と連携する」で「接続を確かめる」を押せば使えます。
 
 保存先は、Sympl の左下の保存の状態（「保存済み」など）を押して開く画面の「保存先を変更」から変えられます。iCloud Drive を選ぶと `iCloud Drive/Sympl/` に保存され、ほかの Mac や iPhone・iPad の「ファイル」からも読めます。保存先を変えても、元のフォルダのファイルは残ります。
 

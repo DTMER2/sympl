@@ -1,0 +1,8 @@
+{
+  "extDescription": {
+    "message": "YAML で書くシンプルなノート。アイコンでサイドパネルに開き、タブでも開ける。構文チェックと手元のフォルダへの保存に対応。"
+  },
+  "openInSidePanel": {
+    "message": "Sympl をサイドパネルで開く"
+  }
+}
