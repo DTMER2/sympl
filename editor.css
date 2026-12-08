@@ -1116,12 +1116,11 @@ body.rail-tab-dragging * {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  /* The list ends at the panel's own padding, so only the top edge fades. */
   mask-image: linear-gradient(
     to bottom,
     transparent,
-    black var(--tab-search-panel-padding),
-    black calc(100% - var(--tab-search-panel-padding)),
-    transparent
+    black var(--tab-search-panel-padding)
   );
 }
 
@@ -1136,7 +1135,7 @@ body.rail-tab-dragging * {
   row-gap: var(--space-1);
   min-height: 0;
   margin: 0;
-  padding-block: var(--tab-search-panel-padding);
+  padding-block: var(--tab-search-panel-padding) 0;
   border-radius: var(--tab-search-panel-inner-radius);
   overflow: auto;
   overscroll-behavior: contain;

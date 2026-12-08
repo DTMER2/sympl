@@ -537,9 +537,14 @@
       // 一覧を閉じる前の高さ。閉じても一致は一覧のすぐ下だった位置に残す
       const covered = coveredHeight();
       const { tabId } = match;
+      // 選択を動かす前に決める。先に動かすとカーソルの監視が選択外れと見て
+      // 一覧の枠を一度外し、枠が行間を移動しなくなる
+      tabSearchIndex = index;
+      tabSearchResultTabId = tabId;
       if (deps.getActiveTab()?.id !== tabId) deps.setActiveTab(tabId, { focus: false });
       const range = tabSearchRange(match);
       editor.setSelection(range);
+      // 別のタブへ切り替えたときは、モデルの差し替えでカーソルの監視が外していることがある
       tabSearchIndex = index;
       tabSearchResultTabId = tabId;
       resumeResultNavigation = true;
