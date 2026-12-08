@@ -1653,11 +1653,11 @@
 
     renderRail();
     renderTabs();
-    syncEditorToActiveTab({ focus: true, atEnd: true });
+    // 命名ダイアログが閉じてから、エディタの入力欄へフォーカスを渡す。
+    syncEditorToActiveTab({ atEnd: true });
     refreshRailAfterEdit(doc);
     scheduleSave();
 
-    // 追加したらすぐ名前を付けてもらう。閉じたらエディタへ
     openRenameDialog("tab", tab.id, { added: true });
   }
 
