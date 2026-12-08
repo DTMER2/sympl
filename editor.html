@@ -43,6 +43,14 @@
       <symbol id="i-close" viewBox="0 0 24 24">
         <path d="m6 6 12 12M18 6 6 18"/>
       </symbol>
+      <!-- 入力欄の中身を消す: 塗りの丸に × を白く抜く（閉じるの × と形で見分ける） -->
+      <symbol id="i-clear" viewBox="0 0 24 24">
+        <mask id="i-clear-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <rect x="0" y="0" width="24" height="24" fill="white" stroke="none"/>
+          <path d="m9.25 9.25 5.5 5.5m0-5.5-5.5 5.5" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/>
+        </mask>
+        <circle cx="12" cy="12" r="9" fill="currentColor" stroke="none" mask="url(#i-clear-cut)"/>
+      </symbol>
       <symbol id="i-check" viewBox="0 0 24 24">
         <path d="m5 12.5 4.5 4.5L19 7.5"/>
       </symbol>
@@ -53,6 +61,10 @@
       <symbol id="i-error" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9"/>
         <path d="M12 7.5v5.5M12 16.5v.01"/>
+      </symbol>
+      <symbol id="i-problem" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="16" height="16" rx="2"/>
+        <path d="m9 9 6 6M15 9l-6 6"/>
       </symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24">
         <rect x="2.5" y="5.5" width="19" height="13" rx="1"/>
@@ -91,6 +103,10 @@
       <symbol id="i-download" viewBox="0 0 24 24">
         <path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>
       </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="12" height="12" rx="1.5"/>
+        <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>
+      </symbol>
       <symbol id="i-folder" viewBox="0 0 24 24">
         <path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>
       </symbol>
@@ -98,13 +114,13 @@
   </svg>
 
   <div class="app" id="app" data-view="list" data-drawer="closed" data-rail="open">
-    <aside class="doc-rail" id="doc-rail" aria-label="ドキュメント一覧">
+    <aside class="doc-rail" id="doc-rail" data-i18n-attr="aria-label:rail.label">
       <div class="rail-header">
         <div class="brand">
           <img class="brand-mark" src="icons/sympl.svg" width="28" height="28" alt="">
           <span class="brand-name">Sympl</span>
         </div>
-        <button type="button" class="icon-btn drawer-close" id="drawer-close" aria-label="ドキュメント一覧を閉じる">
+        <button type="button" class="icon-btn drawer-close" id="drawer-close" data-i18n-attr="aria-label:rail.close">
           <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
         </button>
       </div>
@@ -115,38 +131,42 @@
           <input
             type="search"
             id="doc-search"
-            placeholder="名前で検索"
-            aria-label="ドキュメント名で検索"
+            data-i18n-attr="placeholder:rail.searchPlaceholder; aria-label:rail.searchLabel"
             autocomplete="off"
             spellcheck="false"
           >
+          <button type="button" class="search-clear" id="doc-search-clear" data-i18n-attr="aria-label:search.clear; title:search.clear" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-clear"/></svg>
+          </button>
         </div>
-        <button type="button" class="tonal-btn new-doc-btn" id="new-doc" aria-label="新規ドキュメント" title="新規ドキュメント">
+        <button type="button" class="tonal-btn new-doc-btn" id="new-doc" data-i18n-attr="aria-label:rail.newDoc; title:rail.newDoc">
           <svg class="icon" aria-hidden="true"><use href="#i-add"/></svg>
         </button>
       </div>
 
-      <nav class="doc-list-wrap" aria-label="保存されたドキュメント">
+      <nav class="doc-list-wrap" data-i18n-attr="aria-label:rail.listLabel">
         <ul class="doc-list" id="doc-list"></ul>
-        <p class="rail-empty" id="rail-empty" hidden>
-          まだドキュメントがありません。<br>
-          検索欄の右の「＋」から作成できます。
-        </p>
+        <p class="rail-empty" id="rail-empty" data-i18n-html="rail.emptyHtml" hidden></p>
       </nav>
 
       <footer class="rail-footer">
+        <label class="rail-action edit-mode-toggle" id="edit-mode-row" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+          <span id="edit-mode-label" data-i18n="rail.editMode"></span>
+          <input type="checkbox" class="settings-switch" id="edit-mode" role="switch" aria-labelledby="edit-mode-label">
+        </label>
         <button type="button" class="rail-action" id="open-help">
           <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
-          <span>ショートカット</span>
+          <span data-i18n="rail.shortcuts"></span>
         </button>
         <button type="button" class="rail-action" id="open-settings">
           <svg class="icon" aria-hidden="true"><use href="#i-tune"/></svg>
-          <span>設定</span>
+          <span data-i18n="rail.settings"></span>
         </button>
         <div class="rail-status-row">
-          <button type="button" class="vault-status" id="vault-status" data-state="local" data-save="saved" aria-haspopup="dialog" title="保存の状態と保存先を表示">
+          <button type="button" class="vault-status" id="vault-status" data-state="local" data-save="saved" aria-haspopup="dialog" data-i18n-attr="title:save.detailsHint">
             <span class="save-indicator" aria-hidden="true"></span>
-            <span id="vault-status-text">保存済み</span>
+            <span id="vault-status-text" data-i18n="save.saved"></span>
           </button>
           <p class="version" id="app-version"></p>
         </div>
@@ -163,7 +183,7 @@
             type="button"
             class="icon-btn rail-toggle"
             id="toggle-rail"
-            aria-label="ドキュメント一覧を開く"
+            data-i18n-attr="aria-label:rail.open"
             aria-controls="doc-rail"
             aria-expanded="false"
           >
@@ -174,73 +194,74 @@
               type="text"
               class="doc-title"
               id="doc-title"
-              aria-label="ドキュメント名"
-              title="クリックしてドキュメント名を変更"
+              data-i18n-attr="aria-label:doc.titleLabel; title:doc.titleHint"
               maxlength="120"
               autocomplete="off"
               spellcheck="false"
             >
-            <form class="tab-search" id="tab-search" role="search" aria-label="タブを横断して検索" inert>
-              <input type="text" class="tab-search-input" id="tab-search-input" aria-label="タブの本文を検索" placeholder="タブを検索" autocomplete="off" spellcheck="false">
-              <button type="button" class="tab-search-count" id="toggle-tab-search-results" aria-label="検索結果を表示" aria-controls="tab-search-panel" aria-expanded="false" hidden>
+            <form class="tab-search" id="tab-search" role="search" data-i18n-attr="aria-label:search.toggle" inert>
+              <input type="text" class="tab-search-input" id="tab-search-input" data-i18n-attr="aria-label:search.inputLabel; placeholder:search.placeholder" autocomplete="off" spellcheck="false">
+              <button type="button" class="search-clear" id="tab-search-clear" data-i18n-attr="aria-label:search.clear; title:search.clear" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-clear"/></svg>
+              </button>
+              <button type="button" class="tab-search-count" id="toggle-tab-search-results" data-i18n-attr="aria-label:search.showResults" aria-controls="tab-search-panel" aria-expanded="false" hidden>
                 <span id="tab-search-count" role="status"></span>
               </button>
-              <button type="button" class="icon-btn tab-search-prev" id="tab-search-prev" aria-label="前の一致" title="前の一致 (Shift+Enter)" disabled>
+              <button type="button" class="icon-btn tab-search-prev" id="tab-search-prev" data-i18n-attr="aria-label:search.prev; title:search.prevHint" disabled>
                 <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
               </button>
-              <button type="submit" class="icon-btn" id="tab-search-next" aria-label="次の一致" title="次の一致 (Enter)" disabled>
+              <button type="submit" class="icon-btn" id="tab-search-next" data-i18n-attr="aria-label:search.next; title:search.nextHint" disabled>
                 <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
               </button>
               <div class="tab-search-panel" id="tab-search-panel" hidden>
-                <p class="tab-search-empty" id="tab-search-empty" hidden>一致する箇所がありません</p>
-                <div class="tab-search-result-tabs" id="tab-search-result-tabs" role="tablist" aria-label="一致するタブ" hidden></div>
+                <p class="tab-search-empty" id="tab-search-empty" data-i18n="search.empty" hidden></p>
+                <div class="tab-search-result-tabs" id="tab-search-result-tabs" role="tablist" data-i18n-attr="aria-label:search.matchingTabs" hidden></div>
                 <div class="tab-search-result-pane" id="tab-search-result-pane" role="tabpanel" hidden>
-                  <ul class="tab-search-results" id="tab-search-results" aria-label="検索結果"></ul>
+                  <ul class="tab-search-results" id="tab-search-results" data-i18n-attr="aria-label:search.results"></ul>
                   <div class="tab-search-pages" id="tab-search-pages" hidden>
-                    <button type="button" class="text-btn" id="tab-search-page-prev">前の結果</button>
+                    <button type="button" class="text-btn" id="tab-search-page-prev" data-i18n="search.pagePrev"></button>
                     <span id="tab-search-page-number"></span>
-                    <button type="button" class="text-btn" id="tab-search-page-next">次の結果</button>
+                    <button type="button" class="text-btn" id="tab-search-page-next" data-i18n="search.pageNext"></button>
                   </div>
                 </div>
               </div>
             </form>
           </div>
-          <button type="button" class="icon-btn" id="toggle-tab-search" aria-label="タブを横断して検索" aria-controls="tab-search" aria-expanded="false" title="タブを横断して検索">
-            <svg class="icon tab-search-open-icon" aria-hidden="true"><use href="#i-search"/></svg>
-            <svg class="icon tab-search-close-icon" aria-hidden="true"><use href="#i-close"/></svg>
+          <button type="button" class="icon-btn" id="toggle-tab-search" data-i18n-attr="aria-label:search.toggle; title:search.toggle" aria-controls="tab-search" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
           </button>
-          <button type="button" class="icon-btn open-in-tab" id="open-in-tab" aria-label="タブで開く" title="タブで開く" hidden>
+          <button type="button" class="icon-btn open-in-tab" id="open-in-tab" data-i18n-attr="aria-label:app.openInTab; title:app.openInTab" hidden>
             <svg class="icon" aria-hidden="true"><use href="#i-open-tab"/></svg>
           </button>
         </header>
 
         <div class="tab-strip">
-          <div class="tabs" id="tabs" role="tablist" aria-label="ドキュメント内のタブ"></div>
-          <button type="button" class="icon-btn add-tab-btn" id="add-tab" aria-label="タブを追加" title="タブを追加">
+          <div class="tabs" id="tabs" role="tablist" data-i18n-attr="aria-label:tabs.label"></div>
+          <button type="button" class="icon-btn add-tab-btn" id="add-tab" data-i18n-attr="aria-label:tabs.add; title:tabs.add">
             <svg class="icon" aria-hidden="true"><use href="#i-add"/></svg>
           </button>
         </div>
 
         <div class="editor-region">
           <div class="editor-sheet" id="editor-sheet">
-            <div id="editor-panel" role="tabpanel" aria-label="YAML エディタ">
+            <div id="editor-panel" role="tabpanel" data-i18n-attr="aria-label:editor.panelLabel">
               <div id="editor"></div>
             </div>
             <div class="editor-overlay" id="editor-loading" aria-busy="true">
               <span class="spinner" aria-hidden="true"></span>
-              <p>エディタを読み込んでいます…</p>
+              <p data-i18n="editor.loading"></p>
             </div>
             <div class="editor-overlay state-view" id="editor-error" data-kind="error" role="alert" hidden>
               <div class="empty-card state-card">
                 <span class="empty-icon" aria-hidden="true">
                   <svg class="icon"><use href="#i-error"/></svg>
                 </span>
-                <h2 class="state-title">エディタを読み込めませんでした</h2>
-                <p class="state-body">保存済みの内容は消えていません。ページを再読み込みしてください。</p>
+                <h2 class="state-title" data-i18n="editor.loadFailedTitle"></h2>
+                <p class="state-body" data-i18n="editor.loadFailedBody"></p>
                 <div class="state-actions">
                   <button type="button" class="filled-btn" id="reload-page">
                     <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
-                    <span>再読み込み</span>
+                    <span data-i18n="common.reload"></span>
                   </button>
                 </div>
               </div>
@@ -250,11 +271,21 @@
           <div class="status-bar">
             <span id="document-stats"></span>
             <span class="status-spacer"></span>
-            <button type="button" class="text-btn save-export" id="save-export" aria-label="ノートを書き出す" title="ノートを書き出す" hidden>
+            <button type="button" class="text-btn save-export" id="save-export" data-i18n-attr="aria-label:save.export; title:save.export" hidden>
               <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
             </button>
-            <span class="status-validation" aria-live="polite">YAML <span id="status-validation"></span></span>
-            <span class="save-status" id="save-status" role="img" data-state="saved" data-save="saved" aria-label="保存済み" title="保存済み">
+            <div class="problems" id="problems">
+              <button type="button" class="problems-btn" id="problems-button" aria-expanded="false" aria-controls="problems-panel" data-count="0" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-problem"/></svg>
+                <span id="problems-count">0</span>
+              </button>
+              <div class="problems-panel" id="problems-panel" role="dialog" aria-labelledby="problems-title" hidden>
+                <p class="problems-title" id="problems-title" data-i18n="problems.title"></p>
+                <p class="problems-empty" id="problems-empty" data-i18n="problems.none"></p>
+                <ul class="problems-list" id="problems-list"></ul>
+              </div>
+            </div>
+            <span class="save-status" id="save-status" role="img" data-state="saved" data-save="saved" data-i18n-attr="aria-label:save.saved; title:save.saved">
               <span class="save-indicator" aria-hidden="true"></span>
             </span>
             <span class="sr-only" id="save-announcement" role="status"></span>
@@ -267,12 +298,12 @@
           <span class="empty-icon" aria-hidden="true">
             <svg class="icon"><use href="#i-error"/></svg>
           </span>
-          <h1 class="state-title" id="load-error-title">保存データを読み込めませんでした</h1>
-          <p class="state-body" id="load-error-text">データは消えていません。ページを再読み込みしてください。直らない場合は Chrome を再起動してください。</p>
+          <h1 class="state-title" id="load-error-title" data-i18n="feedback.load.title"></h1>
+          <p class="state-body" id="load-error-text" data-i18n="feedback.load.body"></p>
           <div class="state-actions">
             <button type="button" class="filled-btn" id="load-error-reload">
               <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
-              <span>再読み込み</span>
+              <span data-i18n="common.reload"></span>
             </button>
           </div>
         </div>
@@ -283,11 +314,11 @@
           <span class="empty-icon" aria-hidden="true">
             <svg class="icon"><use href="#i-note"/></svg>
           </span>
-          <h1 id="no-doc-title">ノートをはじめましょう</h1>
-          <p id="no-doc-text">YAML 形式でメモやタスクを整理できます。ドキュメントごとに複数のタブを作れます。</p>
+          <h1 id="no-doc-title" data-i18n="empty.startTitle"></h1>
+          <p id="no-doc-text" data-i18n="empty.startBody"></p>
           <button type="button" class="filled-btn" id="empty-new-doc">
             <svg class="icon" aria-hidden="true"><use href="#i-add"/></svg>
-            <span id="empty-new-doc-label">最初のドキュメントを作成</span>
+            <span id="empty-new-doc-label" data-i18n="empty.createFirst"></span>
           </button>
         </div>
       </section>
@@ -299,161 +330,177 @@
     <button type="button" class="snackbar-action" id="snackbar-action" hidden></button>
   </div>
 
-  <div class="menu" id="context-menu" role="menu" aria-label="操作" hidden></div>
+  <div class="menu" id="context-menu" role="menu" data-i18n-attr="aria-label:menu.label" hidden></div>
 
   <dialog class="dialog" id="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog" class="dialog-body">
-      <h2 class="dialog-title" id="confirm-title">ドキュメントを削除しますか？</h2>
+      <h2 class="dialog-title" id="confirm-title" data-i18n="doc.confirmDeleteTitle"></h2>
       <p class="dialog-text" id="confirm-text"></p>
       <div class="dialog-actions">
-        <button type="submit" class="text-btn" value="cancel">キャンセル</button>
-        <button type="submit" class="filled-btn danger-btn" value="confirm">削除</button>
+        <button type="submit" class="text-btn" value="cancel" data-i18n="common.cancel"></button>
+        <button type="submit" class="filled-btn danger-btn" value="confirm" data-i18n="common.delete"></button>
       </div>
     </form>
   </dialog>
 
   <dialog class="dialog lock-dialog" id="lock-dialog" aria-labelledby="lock-title" aria-describedby="lock-text">
     <div class="dialog-body">
-      <h2 class="dialog-title" id="lock-title">別の画面で編集中です</h2>
-      <p class="dialog-text" id="lock-text">ノートはサイドパネルかほかのタブで開かれています。同時に編集すると内容が上書きされるため、ここでは編集できません。</p>
+      <h2 class="dialog-title" id="lock-title" data-i18n="lock.title"></h2>
+      <p class="dialog-text" id="lock-text" data-i18n="lock.text"></p>
       <div class="dialog-actions">
-        <button type="button" class="filled-btn" id="lock-reload">ここで編集する</button>
+        <button type="button" class="filled-btn" id="lock-reload" data-i18n="lock.reload"></button>
       </div>
     </div>
   </dialog>
 
   <dialog class="dialog" id="rename-dialog" aria-labelledby="rename-title">
     <form method="dialog" class="dialog-body" id="rename-form">
-      <h2 class="dialog-title" id="rename-title">タブ名を変更</h2>
+      <h2 class="dialog-title" id="rename-title" data-i18n="rename.tabTitle"></h2>
       <div class="text-field">
         <input type="text" id="rename-input" name="tab-name" maxlength="80" autocomplete="off" placeholder=" " required>
-        <label for="rename-input" id="rename-label">タブ名</label>
+        <label for="rename-input" id="rename-label" data-i18n="rename.tabLabel"></label>
       </div>
       <div class="dialog-actions">
-        <button type="button" class="text-btn" data-close>キャンセル</button>
-        <button type="submit" class="filled-btn" value="ok">保存</button>
+        <button type="button" class="text-btn" data-close data-i18n="common.cancel"></button>
+        <button type="submit" class="filled-btn" value="ok" data-i18n="common.save"></button>
       </div>
     </form>
   </dialog>
 
   <dialog class="dialog" id="save-details" aria-labelledby="save-details-title">
     <div class="dialog-body">
-      <h2 class="dialog-title" id="save-details-title">保存と同期</h2>
+      <h2 class="dialog-title" id="save-details-title" data-i18n="saveDetails.title"></h2>
       <dl class="save-details-list">
-        <dt>状態</dt><dd id="save-details-state"></dd>
-        <dt>保存先</dt><dd id="save-details-location"></dd>
+        <dt data-i18n="saveDetails.state"></dt><dd id="save-details-state"></dd>
+        <dt data-i18n="saveDetails.location"></dt><dd id="save-details-location"></dd>
       </dl>
       <p class="dialog-note" id="save-details-error" hidden></p>
       <div class="dialog-actions">
-        <button type="button" class="text-btn" id="vault-reconnect" hidden>再接続</button>
-        <button type="button" class="text-btn" id="save-details-change" hidden>保存先を変更</button>
-        <button type="button" class="filled-btn" data-close autofocus>閉じる</button>
+        <button type="button" class="text-btn" id="vault-reconnect" data-i18n="common.reconnect" hidden></button>
+        <button type="button" class="text-btn" id="save-details-change" data-i18n="saveDetails.change" hidden></button>
+        <button type="button" class="text-btn" id="save-details-ai" data-i18n="saveDetails.ai" hidden></button>
+        <button type="button" class="filled-btn" data-close autofocus data-i18n="common.close"></button>
       </div>
     </div>
   </dialog>
 
-  <dialog class="image-preview-dialog" id="image-preview-dialog" aria-label="画像プレビュー">
-    <button type="button" id="image-preview-close" aria-label="画像プレビューを閉じる" autofocus>
+  <dialog class="image-preview-dialog" id="image-preview-dialog" data-i18n-attr="aria-label:image.preview">
+    <button type="button" id="image-preview-close" data-i18n-attr="aria-label:image.previewClose" autofocus>
       <img id="image-preview-image" alt="">
     </button>
   </dialog>
 
   <dialog class="dialog help-dialog" id="help-dialog" aria-labelledby="help-title">
     <div class="dialog-body">
-      <h2 class="dialog-title" id="help-title">キーボードショートカット</h2>
+      <h2 class="dialog-title" id="help-title" data-i18n="help.title"></h2>
       <dl class="shortcut-list">
-        <div><dt><kbd data-keys="Mod+S">Mod+S</kbd></dt><dd>今すぐ保存</dd></div>
-        <div><dt><kbd data-keys="Mod+Z">Mod+Z</kbd></dt><dd>元に戻す</dd></div>
-        <div><dt><kbd data-keys="Mod+Shift+Z">Mod+Shift+Z</kbd> / <kbd data-keys="Mod+Y">Mod+Y</kbd></dt><dd>やり直す</dd></div>
-        <div><dt><kbd data-keys="Mod+X">Mod+X</kbd> <kbd data-keys="Mod+C">Mod+C</kbd> <kbd data-keys="Mod+V">Mod+V</kbd> <kbd data-keys="Mod+A">Mod+A</kbd></dt><dd>切り取り・コピー・貼り付け・すべて選択（画像の貼り付けにも対応）</dd></div>
-        <div><dt><kbd data-keys="Alt+Up">Alt+Up</kbd> / <kbd data-keys="Alt+Down">Alt+Down</kbd></dt><dd>行を上下に移動</dd></div>
-        <div><dt><kbd data-keys="Alt+Shift+Up">Alt+Shift+Up</kbd> / <kbd data-keys="Alt+Shift+Down">Alt+Shift+Down</kbd></dt><dd>行を上下に複製</dd></div>
-        <div><dt><kbd data-keys="Mod+Enter">Mod+Enter</kbd> / <kbd data-keys="Mod+Shift+Enter">Mod+Shift+Enter</kbd></dt><dd>下／上に行を挿入</dd></div>
-        <div><dt><kbd data-keys="Mod+Shift+K">Mod+Shift+K</kbd></dt><dd>行を削除</dd></div>
-        <div><dt><kbd data-keys="Mod+/">Mod+/</kbd></dt><dd>コメントを切り替え</dd></div>
-        <div><dt><kbd data-keys="Mod+J">Mod+J</kbd></dt><dd>区切り線（---）を入れる</dd></div>
-        <div><dt><kbd data-keys="Mod+F">Mod+F</kbd> / <kbd data-keys="Mod+D">Mod+D</kbd></dt><dd>タブを横断して検索（もう一度押すと閉じる）／次の一致を追加選択</dd></div>
-        <div><dt><kbd data-keys="Alt+1">Alt+1</kbd> 〜 <kbd data-keys="Alt+9">Alt+9</kbd></dt><dd>タブを切り替え</dd></div>
-        <div><dt><kbd data-keys="Mod+B">Mod+B</kbd></dt><dd>ドキュメント一覧を開閉</dd></div>
-        <div><dt><kbd>?</kbd></dt><dd>このヘルプを開く</dd></div>
+        <div><dt><kbd data-keys="Mod+S">Mod+S</kbd></dt><dd data-i18n="help.save"></dd></div>
+        <div><dt><kbd data-keys="Mod+Z">Mod+Z</kbd></dt><dd data-i18n="help.undo"></dd></div>
+        <div><dt><kbd data-keys="Mod+Shift+Z">Mod+Shift+Z</kbd> / <kbd data-keys="Mod+Y">Mod+Y</kbd></dt><dd data-i18n="help.redo"></dd></div>
+        <div><dt><kbd data-keys="Mod+X">Mod+X</kbd> <kbd data-keys="Mod+C">Mod+C</kbd> <kbd data-keys="Mod+V">Mod+V</kbd> <kbd data-keys="Mod+A">Mod+A</kbd></dt><dd data-i18n="help.clipboard"></dd></div>
+        <div><dt><kbd data-keys="Alt+Up">Alt+Up</kbd> / <kbd data-keys="Alt+Down">Alt+Down</kbd></dt><dd data-i18n="help.moveLine"></dd></div>
+        <div><dt><kbd data-keys="Alt+Shift+Up">Alt+Shift+Up</kbd> / <kbd data-keys="Alt+Shift+Down">Alt+Shift+Down</kbd></dt><dd data-i18n="help.copyLine"></dd></div>
+        <div><dt><kbd data-keys="Mod+Enter">Mod+Enter</kbd> / <kbd data-keys="Mod+Shift+Enter">Mod+Shift+Enter</kbd></dt><dd data-i18n="help.insertLine"></dd></div>
+        <div><dt><kbd data-keys="Mod+Shift+K">Mod+Shift+K</kbd></dt><dd data-i18n="help.deleteLine"></dd></div>
+        <div><dt><kbd data-keys="Mod+/">Mod+/</kbd></dt><dd data-i18n="help.comment"></dd></div>
+        <div><dt><kbd data-keys="Mod+J">Mod+J</kbd></dt><dd data-i18n="help.separator"></dd></div>
+        <div><dt><kbd data-keys="Mod+F">Mod+F</kbd> / <kbd data-keys="Mod+D">Mod+D</kbd></dt><dd data-i18n="help.search"></dd></div>
+        <div><dt><kbd data-keys="Alt+1">Alt+1</kbd> 〜 <kbd data-keys="Alt+9">Alt+9</kbd></dt><dd data-i18n="help.switchTab"></dd></div>
+        <div><dt><kbd data-keys="Mod+B">Mod+B</kbd></dt><dd data-i18n="help.toggleRail"></dd></div>
+        <div><dt><kbd>?</kbd></dt><dd data-i18n="help.openHelp"></dd></div>
       </dl>
       <p class="dialog-note">
-        日本語入力の変換中はショートカットが優先されません。
-        <span data-os="mac" hidden><kbd data-keys="Mod+Y">Mod+Y</kbd> は Chrome の履歴が開く場合があります。そのときは <kbd data-keys="Mod+Shift+Z">Mod+Shift+Z</kbd> を使ってください。</span>
+        <span data-i18n="help.imeNote"></span>
+        <span data-os="mac" data-i18n-html="help.redoMacNoteHtml" hidden></span>
       </p>
-      <p class="dialog-note">
-        文章をそのまま複数行並べると YAML エラーになります。文章は「memo: |」の下にインデントするか、「- 」のリストにしてください。
-      </p>
+      <p class="dialog-note" data-i18n="help.yamlNote"></p>
       <div class="dialog-actions">
-        <button type="button" class="filled-btn" data-close>閉じる</button>
+        <button type="button" class="filled-btn" data-close data-i18n="common.close"></button>
       </div>
     </div>
   </dialog>
 
   <dialog class="dialog settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
     <div class="dialog-body">
-      <h2 class="dialog-title" id="settings-title">設定</h2>
+      <h2 class="dialog-title" id="settings-title" data-i18n="settings.title"></h2>
       <section class="settings-section" aria-labelledby="settings-input-heading">
-        <h3 class="settings-heading" id="settings-input-heading">入力</h3>
+        <h3 class="settings-heading" id="settings-input-heading" data-i18n="settings.input"></h3>
         <label class="settings-toggle">
           <span class="settings-toggle-copy">
-            <span class="settings-toggle-label" id="setting-auto-convert-label">入力の自動変換</span>
-            <span class="settings-toggle-note" id="setting-auto-convert-note">キーのあとの全角「：」を「: 」に、行頭の「ー」を「- 」にするなど、YAML の書き方に直します。オフにすると、打ったとおりに入ります。</span>
+            <span class="settings-toggle-label" id="setting-auto-convert-label" data-i18n="settings.autoConvert"></span>
+            <span class="settings-toggle-note" id="setting-auto-convert-note" data-i18n="settings.autoConvertNote"></span>
           </span>
           <input type="checkbox" class="settings-switch" id="setting-auto-convert" role="switch" aria-labelledby="setting-auto-convert-label" aria-describedby="setting-auto-convert-note">
         </label>
         <label class="settings-toggle" id="setting-half-width-row">
           <span class="settings-toggle-copy">
-            <span class="settings-toggle-label" id="setting-half-width-colon-label">半角の「:」も変換する</span>
-            <span class="settings-toggle-note" id="setting-half-width-colon-note">キーのあとの半角「:」も「: 」にします。URL の「https:」などは変えません。</span>
+            <span class="settings-toggle-label" id="setting-half-width-colon-label" data-i18n="settings.halfWidthColon"></span>
+            <span class="settings-toggle-note" id="setting-half-width-colon-note" data-i18n="settings.halfWidthColonNote"></span>
           </span>
           <input type="checkbox" class="settings-switch" id="setting-half-width-colon" role="switch" aria-labelledby="setting-half-width-colon-label" aria-describedby="setting-half-width-colon-note">
         </label>
       </section>
+      <section class="settings-section settings-ai" id="settings-ai" aria-labelledby="settings-ai-heading" data-state="local">
+        <h3 class="settings-heading" id="settings-ai-heading" data-i18n="settings.ai"></h3>
+        <p class="settings-ai-status" id="settings-ai-status" role="status"></p>
+        <div class="settings-ai-setup" id="settings-ai-setup">
+          <p class="settings-toggle-note" data-i18n="settings.aiIntro"></p>
+          <div class="settings-command">
+            <code class="settings-command-text" id="settings-ai-command">npx sympl-host setup</code>
+            <button type="button" class="icon-btn" id="settings-ai-copy" data-i18n-attr="aria-label:settings.aiCopy; title:common.copy">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>
+            </button>
+          </div>
+          <p class="settings-toggle-note" data-i18n-html="settings.aiOtherHtml"></p>
+        </div>
+        <div class="settings-ai-actions">
+          <button type="button" class="outlined-btn" id="settings-ai-check" data-i18n="settings.aiCheck"></button>
+        </div>
+      </section>
       <div class="dialog-actions">
-        <button type="button" class="filled-btn" data-close>閉じる</button>
+        <button type="button" class="filled-btn" data-close data-i18n="common.close"></button>
       </div>
     </div>
   </dialog>
 
   <dialog class="dialog location-dialog" id="location-dialog" aria-labelledby="location-title">
     <form method="dialog" class="dialog-body" id="location-form">
-      <h2 class="dialog-title" id="location-title">ノートの保存先</h2>
-      <p class="dialog-text">
-        ノートは 1 タブ 1 ファイルの YAML として保存されます。iCloud Drive を選ぶと、ほかの Mac や iPhone の「ファイル」から読めます。
-      </p>
+      <h2 class="dialog-title" id="location-title" data-i18n="location.title"></h2>
+      <p class="dialog-text" data-i18n="location.intro"></p>
       <fieldset class="location-bases">
-        <legend>保存先</legend>
+        <legend data-i18n="location.base"></legend>
         <label class="location-option">
           <input type="radio" name="location-base" value="icloud">
-          <span>iCloud Drive</span>
+          <span data-i18n="location.icloud"></span>
         </label>
         <label class="location-option">
           <input type="radio" name="location-base" value="documents">
-          <span>ドキュメント</span>
+          <span data-i18n="location.documents"></span>
         </label>
         <label class="location-option">
           <input type="radio" name="location-base" value="custom">
-          <span>その他のフォルダ</span>
+          <span data-i18n="location.custom"></span>
         </label>
       </fieldset>
       <div class="text-field" id="location-name-field">
         <input type="text" id="location-name" maxlength="120" autocomplete="off" placeholder=" " required>
-        <label for="location-name">フォルダ名</label>
+        <label for="location-name" data-i18n="location.name"></label>
       </div>
       <div class="text-field" id="location-path-field" hidden>
         <input type="text" id="location-path" autocomplete="off" placeholder=" ">
-        <label for="location-path">フォルダのパス</label>
+        <label for="location-path" data-i18n="location.path"></label>
       </div>
       <p class="dialog-note location-current" id="location-current"></p>
       <p class="dialog-note" id="location-note" hidden></p>
       <div class="dialog-actions">
-        <button type="button" class="text-btn" data-close>キャンセル</button>
-        <button type="submit" class="filled-btn" id="location-submit">この保存先を使う</button>
+        <button type="button" class="text-btn" data-close data-i18n="common.cancel"></button>
+        <button type="submit" class="filled-btn" id="location-submit" data-i18n="location.submit"></button>
       </div>
     </form>
   </dialog>
 
+  <script src="locales/ja.js"></script>
+  <script src="lib/i18n.js"></script>
   <script src="lib/errors.js"></script>
   <script src="ui/feedback.js"></script>
   <script src="ui/boundary.js"></script>
@@ -462,6 +509,7 @@
   <script src="ui/monaco-theme.js"></script>
   <script src="lib/storage.js"></script>
   <script src="lib/settings.js"></script>
+  <script src="lib/host-setup.js"></script>
   <script src="ui/settings.js"></script>
   <script src="lib/notes-store.js"></script>
   <script src="lib/vault-sync.js"></script>
@@ -469,6 +517,9 @@
   <script src="lib/yaml-list.js"></script>
   <script src="lib/yaml-wrap.js"></script>
   <script src="lib/yaml-colon.js"></script>
+  <script src="lib/yaml-errors.js"></script>
+  <script src="ui/save-icon.js"></script>
+  <script src="ui/search-clear.js"></script>
   <script src="ui/monaco-wrap.js"></script>
   <script src="ui/described-key.js"></script>
   <script src="ui/editor-input.js"></script>

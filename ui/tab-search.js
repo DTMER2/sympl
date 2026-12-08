@@ -34,6 +34,7 @@
  */
 (function (root) {
   "use strict";
+  const { t } = root.NT?.i18n ?? require("../lib/i18n.js");
 
   const NT = (root.NT = root.NT || {});
   const logic = NT.tabSearch;
@@ -87,7 +88,7 @@
     function setTabSearchOpen(open, { restoreFocus = true } = {}) {
       els.toggleTabSearch.setAttribute("aria-expanded", String(open));
       els.toggleTabSearch.setAttribute(
-        "aria-label", open ? "タブ検索を閉じる" : "タブを横断して検索"
+        "aria-label", open ? t("search.close") : t("search.toggle")
       );
       els.toggleTabSearch.title = els.toggleTabSearch.getAttribute("aria-label");
       els.tabSearch.inert = !open;
@@ -149,7 +150,7 @@
       els.tabSearchPanel.hidden = !hasQuery || !tabSearchPanelOpen;
       els.toggleTabSearchResults.setAttribute("aria-expanded", String(!els.tabSearchPanel.hidden));
       els.toggleTabSearchResults.setAttribute(
-        "aria-label", els.tabSearchPanel.hidden ? "検索結果を表示" : "検索結果を閉じる"
+        "aria-label", els.tabSearchPanel.hidden ? t("search.showResults") : t("search.hideResults")
       );
       if (els.tabSearchPanel.hidden) return;
 
@@ -209,7 +210,7 @@
           button.dataset.resultTabIndex = String(index);
           button.setAttribute("role", "tab");
           button.setAttribute("aria-controls", els.tabSearchResultPane.id);
-          button.setAttribute("aria-label", `${tab.title}、${end - start}件`);
+          button.setAttribute("aria-label", t("search.tabCount", { title: tab.title, count: end - start }));
           const title = document.createElement("span");
           title.className = "tab-search-result-tab-title";
           title.textContent = tab.title;

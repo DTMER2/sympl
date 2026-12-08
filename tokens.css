@@ -56,6 +56,7 @@
   --md-ref-typeface-plain: -apple-system, BlinkMacSystemFont, "Segoe UI",
     "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic",
     Meiryo, "Helvetica Neue", Arial, sans-serif;
+  --md-ref-typeface-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --md-ref-typeface-brand: var(--md-ref-typeface-plain);
   --md-ref-typeface-weight-regular: 400;
   --md-ref-typeface-weight-medium: 500;

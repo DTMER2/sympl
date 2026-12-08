@@ -366,8 +366,14 @@ button {
   opacity: 1;
 }
 
+/* Chrome 標準の消すボタンは使わない（.search-clear に揃える） */
 .search-bar input::-webkit-search-cancel-button {
-  cursor: pointer;
+  display: none;
+  appearance: none;
+}
+
+.search-bar {
+  padding-right: var(--space-2);
 }
 
 /* The list is the only scroller in the drawer; header and footer stay put. */
@@ -497,6 +503,11 @@ button {
   line-height: var(--md-sys-typescale-label-large-line-height);
   text-align: left;
   cursor: pointer;
+}
+
+/* 閲覧／編集の切り替え（Android 版だけに出す）。スイッチは行の右端 */
+.edit-mode-toggle .settings-switch {
+  margin-left: auto;
 }
 
 .vault-status {
@@ -667,8 +678,39 @@ button {
   box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-outline-variant);
 }
 
-[aria-expanded="false"] > .tab-search-close-icon,
-[aria-expanded="true"] > .tab-search-open-icon {
+/* タブ検索を開いている間、虫眼鏡は × に変えず「押されている」見た目にする
+   （× は入力欄の中身を消すボタンだけにして、取り違えないようにする） */
+#toggle-tab-search[aria-expanded="true"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+/* ---------- 検索欄の中身を消すボタン（ui/search-clear.js） ---------- */
+
+.search-clear {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-8);
+  height: var(--space-8);
+  padding: 0;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+}
+
+.search-clear .icon {
+  width: var(--md-sys-size-icon-small);
+  height: var(--md-sys-size-icon-small);
+}
+
+.search-clear:hover {
+  color: var(--md-sys-color-on-surface);
+}
+
+.search-clear[hidden] {
   display: none;
 }
 
@@ -971,40 +1013,89 @@ button {
   display: none;
 }
 
-.save-indicator {
-  flex: none;
-  width: var(--md-sys-size-indicator);
-  height: var(--md-sys-size-indicator);
-  border-radius: var(--md-sys-shape-corner-full);
-  background: var(--md-sys-color-outline);
+/* ---------- Save icon (ui/save-icon.js) ----------
+   本体は白黒。data-icon: sync（フォルダ）/ disk（このブラウザ）。
+   data-save: saved は右下に緑の ✓ バッジ、pending / saving は動き、
+   unsynced / error は赤の × バッジ。 */
+
+/* 文字やほかのアイコンより目立たないよう、標準より少し小さく描く */
+.save-icon {
+  width: calc(var(--md-sys-size-icon-small) - 2px);
+  height: calc(var(--md-sys-size-icon-small) - 2px);
 }
 
-[data-save="saved"] > .save-indicator {
-  background: var(--md-sys-color-success);
+.save-status .save-icon {
+  width: calc(var(--md-sys-size-icon) - 6px);
+  height: calc(var(--md-sys-size-icon) - 6px);
 }
 
-/* 未保存（編集が止まるのを待っている）: 中抜きの丸 */
-[data-save="pending"] > .save-indicator {
-  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-on-surface-variant);
-  background: transparent;
+/* 種類（同期の矢印かフロッピーか）と、バッジのあるなしで描く部分を選ぶ */
+.save-icon-sync,
+.save-icon-disk,
+.save-icon-cut,
+.save-icon-badge {
+  display: none;
 }
 
-[data-save="saving"] > .save-indicator {
-  background: var(--md-sys-color-secondary);
-  animation: pulse var(--md-sys-motion-duration-long2) var(--md-sys-motion-easing-standard) infinite alternate;
+[data-icon="sync"] > .save-icon .save-icon-sync,
+[data-icon="disk"] > .save-icon .save-icon-disk,
+[data-save="saved"] > .save-icon .save-icon-cut,
+[data-save="unsynced"] > .save-icon .save-icon-cut,
+[data-save="error"] > .save-icon .save-icon-cut,
+[data-save="saved"] > .save-icon .save-icon-check,
+[data-save="unsynced"] > .save-icon .save-icon-cross,
+[data-save="error"] > .save-icon .save-icon-cross {
+  display: inline;
 }
 
-/* 未同期（フォルダに書けず、ブラウザに控えた）: 赤の中抜きの丸 */
-[data-save="unsynced"] > .save-indicator {
-  background: transparent;
-  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--nt-color-status-error);
-  animation: none;
+/* バッジのあるときは、削った方の本体だけを出す */
+[data-save="saved"] > .save-icon .save-icon-plain,
+[data-save="unsynced"] > .save-icon .save-icon-plain,
+[data-save="error"] > .save-icon .save-icon-plain {
+  display: none;
 }
 
-[data-save="error"] > .save-indicator {
-  background: var(--nt-color-status-error);
-  box-shadow: none;
-  animation: none;
+/* バッジだけに色を付ける。本体は白黒のまま */
+.save-icon-badge {
+  stroke: none;
+}
+
+.save-icon-check {
+  fill: var(--md-sys-color-success);
+}
+
+.save-icon-cross {
+  fill: var(--nt-color-status-error);
+}
+
+/* 同期中: 矢印が回る */
+.save-icon-arrows {
+  transform-origin: 12px 12px;
+}
+
+[data-save="pending"] > .save-icon .save-icon-arrows,
+[data-save="saving"] > .save-icon .save-icon-arrows {
+  animation: spin calc(var(--md-sys-motion-duration-long2) * 1.5) linear infinite;
+}
+
+/* 保存中: ディスクが下から塗られていく */
+.save-icon-fill {
+  fill: currentColor;
+  fill-opacity: 0.35;
+  stroke: none;
+  transform: scaleY(0);
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+
+[data-save="pending"] > .save-icon .save-icon-fill,
+[data-save="saving"] > .save-icon .save-icon-fill {
+  animation: save-icon-fill calc(var(--md-sys-motion-duration-long2) * 1.5) var(--md-sys-motion-easing-standard) infinite;
+}
+
+@keyframes save-icon-fill {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
 }
 
 @keyframes pulse {
@@ -1385,17 +1476,119 @@ body.image-resizing * {
   flex: 1;
 }
 
-.status-validation {
+/* ---------- YAML のエラー（☒ 件数と、上に開く一覧） ---------- */
+
+.problems {
+  position: relative;
+  display: flex;
+}
+
+.problems-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.problems-btn .icon {
+  width: var(--md-sys-size-icon-small);
+  height: var(--md-sys-size-icon-small);
+}
+
+.problems-btn:hover,
+.problems-btn[aria-expanded="true"] {
+  background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
-  white-space: nowrap;
 }
 
-#status-validation[data-state="ok"] {
-  color: var(--md-sys-color-success);
-}
-
-#status-validation[data-state="error"] {
+.problems-btn:not([data-count="0"]) {
   color: var(--nt-color-status-error);
+}
+
+.problems-btn[hidden],
+.problems-panel[hidden],
+.problems-empty[hidden] {
+  display: none;
+}
+
+.problems-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-1));
+  z-index: 20;
+  width: min(28rem, calc(100vw - var(--space-8)));
+  max-height: var(--nt-search-panel-max-height);
+  padding: var(--space-2) 0;
+  overflow-y: auto;
+  border: var(--md-sys-size-hairline) solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-surface-container);
+  box-shadow: var(--md-sys-elevation-2);
+  animation: problems-panel-enter var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+@keyframes problems-panel-enter {
+  from { opacity: 0; transform: translateY(var(--space-1)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.problems-title {
+  margin: 0;
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-size);
+  font-weight: var(--md-sys-typescale-label-medium-weight);
+  line-height: var(--md-sys-typescale-label-medium-line-height);
+}
+
+.problems-empty {
+  margin: 0;
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  color: var(--md-sys-color-on-surface);
+}
+
+.problems-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problems-item {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.problems-item:hover,
+.problems-item:focus-visible {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) calc(var(--md-sys-state-hover-opacity) * 100%), transparent);
+}
+
+/* 一覧は端で切れるので、フォーカスの枠は内側に描く */
+.problems-item:focus-visible {
+  outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+}
+
+.problems-where {
+  color: var(--md-sys-color-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .save-details-list {
@@ -1820,6 +2013,71 @@ body.image-resizing * {
   line-height: var(--md-sys-typescale-prose-line-height);
 }
 
+/* 「AI と連携する」: ターミナルで打つ 1 行と、接続の確認 */
+.settings-ai-status {
+  margin: 0;
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: var(--md-sys-typescale-prose-line-height);
+  overflow-wrap: anywhere;
+}
+
+.settings-ai-status:empty {
+  display: none;
+}
+
+.settings-ai[data-state="vault"] .settings-ai-status {
+  color: var(--md-sys-color-primary);
+}
+
+.settings-ai[data-state="failed"] .settings-ai-status {
+  color: var(--md-sys-color-error);
+}
+
+.settings-ai-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-ai-setup a {
+  color: var(--md-sys-color-primary);
+}
+
+.settings-ai[data-state="vault"] .settings-ai-setup,
+.settings-ai[data-state="connected"] .settings-ai-setup {
+  display: none;
+}
+
+.settings-command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-3);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+.settings-command-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--md-ref-typeface-mono);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.settings-ai-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.settings-ai[data-state="vault"] .settings-ai-actions,
+.settings-ai[data-state="connected"] .settings-ai-actions {
+  display: none;
+}
+
 /* M3 switch on a checkbox: the handle grows and moves right when on. */
 .settings-switch {
   --switch-inner: calc(var(--md-sys-size-switch-track-height) - 2 * var(--md-sys-size-switch-outline));
@@ -2094,14 +2352,32 @@ kbd {
 
 /* ---------- Window size classes ---------- */
 
-/* Expanded (840+): standard drawer, can be collapsed */
+/* Expanded (840+): standard drawer, can be collapsed.
+   折りたたむと列の幅が 0 まで縮み、一覧は同じ時間で左へ滑って出ていく
+   （一覧の右端が列の境目に付いたまま動く）。動かすのはボタンで開け閉めしたときだけ
+   （data-rail-motion。読み込み直したときは動かさない）。 */
 @media (min-width: 840px) {
+  .doc-rail {
+    width: var(--nt-drawer-width);
+  }
+
   .app[data-rail="closed"] {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 0 minmax(0, 1fr);
   }
 
   .app[data-rail="closed"] .doc-rail {
-    display: none;
+    transform: translateX(-100%);
+    visibility: hidden;
+  }
+
+  .app[data-rail-motion="on"] {
+    transition: grid-template-columns var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate);
+  }
+
+  .app[data-rail-motion="on"] .doc-rail {
+    transition:
+      transform var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate),
+      visibility var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-standard);
   }
 }
 
@@ -2225,7 +2501,14 @@ kbd {
 /* Reduced motion: tokens.css sets every --md-sys-motion-duration-* to 0. */
 @media (prefers-reduced-motion: reduce) {
   .spinner,
-  [data-save="saving"] > .save-indicator {
-    animation: none;
+  .save-icon-arrows,
+  .save-icon-fill {
+    animation: none !important;
+  }
+
+  /* 動かさない代わりに、塗りを半分で止めて「保存中」を見せる */
+  [data-save="pending"] > .save-icon .save-icon-fill,
+  [data-save="saving"] > .save-icon .save-icon-fill {
+    transform: scaleY(0.5);
   }
 }

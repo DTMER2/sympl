@@ -5,50 +5,51 @@
  */
 (function (root) {
   "use strict";
+  const { t } = root.NT?.i18n ?? require("../lib/i18n.js");
 
   const ACTION_LABELS = Object.freeze({
-    retry: "再試行",
-    reload: "再読み込み",
-    export: "書き出す",
-    reconnect: "再接続",
+    retry: t("common.retry"),
+    reload: t("common.reload"),
+    export: t("common.export"),
+    reconnect: t("common.reconnect"),
   });
 
   const COPY = Object.freeze({
     STORAGE_READ: {
-      title: "保存データを読み込めませんでした",
-      body: "データは消えていません。ページを再読み込みしてください。直らない場合は Chrome を再起動してください。",
+      title: t("feedback.load.title"),
+      body: t("feedback.load.body"),
       actions: ["reload"],
     },
     STORAGE_WRITE: {
-      title: "保存できませんでした",
-      body: "入力した内容はこの画面に残っています。再試行するか、書き出して控えを取ってください。",
+      title: t("feedback.save.title"),
+      body: t("feedback.save.body"),
       actions: ["retry", "export"],
     },
     STORAGE_QUOTA: {
-      title: "保存容量が足りません",
-      body: "使っていないドキュメントやタブを削除してから再試行してください。先に書き出して控えを取ってください。",
+      title: t("feedback.quota.title"),
+      body: t("feedback.quota.body"),
       actions: ["export", "retry"],
     },
     HOST_UNAVAILABLE: {
-      title: "フォルダに接続できません",
-      body: "編集中の内容はこのページに残っていますが、まだ保存されていません。sympl-host が入っているか確認して、再接続してください。",
+      title: t("feedback.host.title"),
+      body: t("feedback.host.body"),
       actions: ["reconnect"],
     },
     HOST_TIMEOUT: {
-      title: "フォルダの応答がありません",
-      body: "しばらく待ってから再接続してください。",
+      title: t("feedback.timeout.title"),
+      body: t("feedback.timeout.body"),
       actions: ["reconnect", "retry"],
     },
     RENDER: {
-      title: "この部分を表示できませんでした",
-      body: "他の操作は続けられます。",
+      title: t("feedback.render.title"),
+      body: t("feedback.render.body"),
       actions: ["retry"],
     },
   });
 
   const FALLBACK_COPY = Object.freeze({
-    title: "問題が発生しました",
-    body: "ページを再読み込みしてください。",
+    title: t("feedback.unknown.title"),
+    body: t("feedback.unknown.body"),
     actions: ["reload"],
   });
 

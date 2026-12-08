@@ -8,6 +8,7 @@
   // 編集が止まってから保存するまでの時間。Vault 同期と打鍵がぶつからないよう長めにとる
   const SAVE_DELAY = 10000;
   const VALIDATION_DELAY = 320;
+  const { t } = NT.i18n;
   const notesStore = NT.notesStore;
   const DEFAULT_DOC_TITLE = notesStore.DEFAULT_DOC_TITLE;
 
@@ -33,6 +34,8 @@
     lockDialog: $("lock-dialog"),
     lockReload: $("lock-reload"),
     openHelp: $("open-help"),
+    editModeRow: $("edit-mode-row"),
+    editMode: $("edit-mode"),
     openSettings: $("open-settings"),
     docLayout: $("doc-layout"),
     noDoc: $("no-doc"),
@@ -49,6 +52,7 @@
     saveDetails: $("save-details"),
     saveDetailsState: $("save-details-state"),
     saveDetailsChange: $("save-details-change"),
+    saveDetailsAi: $("save-details-ai"),
     saveDetailsLocation: $("save-details-location"),
     saveDetailsError: $("save-details-error"),
     tabs: $("tabs"),
@@ -59,7 +63,12 @@
     editorError: $("editor-error"),
     reloadPage: $("reload-page"),
     documentStats: $("document-stats"),
-    statusValidation: $("status-validation"),
+    problems: $("problems"),
+    problemsButton: $("problems-button"),
+    problemsCount: $("problems-count"),
+    problemsPanel: $("problems-panel"),
+    problemsEmpty: $("problems-empty"),
+    problemsList: $("problems-list"),
     snackbar: $("snackbar"),
     snackbarText: $("snackbar-text"),
     snackbarAction: $("snackbar-action"),
@@ -75,10 +84,10 @@
 
   const compactQuery = window.matchMedia("(max-width: 839px)");
   const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-  const relativeFormatter = new Intl.RelativeTimeFormat("ja", {
+  const relativeFormatter = new Intl.RelativeTimeFormat(t("locale.short"), {
     numeric: "auto",
   });
-  const wordSegmenter = new Intl.Segmenter("ja", { granularity: "word" });
+  const wordSegmenter = new Intl.Segmenter(t("locale.short"), { granularity: "word" });
   const uiFont = getComputedStyle(document.documentElement)
     .getPropertyValue("--font-ui")
     .replace(/\s+/g, " ")
@@ -109,6 +118,8 @@
   // タイマー・通知
   let saveTimer = null;
   let validationTimer = null;
+  // 今のタブの YAML のエラー。[{ line, column, message }]。null は検証できない（Monaco の読み込み前）
+  let problems = null;
   let snackbarTimer = null;
   let snackbarActionHandler = null;
   let deleteUndoTimer = null;
@@ -148,6 +159,10 @@
 
   // 面（タブ / サイドパネル）と書き込みロック
   let readOnlyMode = false;
+  // 閲覧モード（Android 版だけ）。本文を書き換えられず、触ってもキーボードが出ない。
+  // 保存は止めない（readOnlyMode とは別物）。起動するたびに閲覧モードから始める
+  const viewModeAvailable = Boolean(globalThis.SymplHost);
+  let viewMode = viewModeAvailable;
   let stateLoaded = false;
   let editorLock = null;
   let currentTabId = null;
@@ -155,7 +170,10 @@
 
   // タブ横断検索（ui/tab-search.js）
   // 設定（入力の自動変換）。値は chrome.storage.local、画面は ui/settings.js
-  const settings = NT.settingsUi.create({ reportError: NT.reportError });
+  const settings = NT.settingsUi.create({
+    reportError: NT.reportError,
+    vault: { status: vaultConnectionStatus, check: checkVaultConnection },
+  });
 
   const tabSearch = NT.tabSearch.create({
     getActiveDoc: () => getActiveDoc(),
@@ -233,16 +251,42 @@
     const doc = getActiveDoc();
     const tab = getActiveTab(doc);
     if (!tab) {
-      showSnackbar("書き出すタブがありません。");
+      showSnackbar(t("save.exportNothing"));
       return;
     }
     NT.ui.downloadText(NT.ui.exportFilename(doc.title, tab.title), tab.content);
-    showSnackbar(`「${tab.title}」を書き出しました。`);
+    showSnackbar(t("save.exported", { title: tab.title }));
+  }
+
+  // 設定の「AI と連携する」に出す、フォルダとのつながり
+  function vaultConnectionStatus() {
+    if (!vaultMode) return { mode: "local", root: "" };
+    return { mode: els.vaultStatus.dataset.state === "vault" ? "vault" : "error", root: vaultRoot };
+  }
+
+  // 設定の「接続を確かめる」。npx sympl-host setup のあとに押す。Chrome は接続のたびに
+  // 登録を読み直すので、拡張を入れ直さなくてもつながる。フォルダを使っていなかったなら、
+  // つながったあと画面を読み込み直して、起動の手順（ブラウザのノートをフォルダへ移すなど）を通す
+  async function checkVaultConnection() {
+    if (!vaultClient) {
+      return { ok: false, error: new Error(t("app.surfaceNoHost")) };
+    }
+    if (vaultMode) {
+      const result = await reconnectVault({ quiet: true });
+      return result?.ok ? { ok: true, root: vaultRoot } : { ok: false, error: result?.error };
+    }
+    const result = await vaultClient.reconnect();
+    if (!result.ok) return { ok: false, error: result.error };
+    // 書きかけをブラウザに書いてから読み込み直す
+    if (saveTimer) await saveNow();
+    setTimeout(() => location.reload(), 1500);
+    return { ok: true, root: result.value?.root || "", reload: true };
   }
 
   // quiet: 自動の再試行。失敗しても知らせず、次の再試行を予約する
+  // Returns { ok, error }（ほかの画面が編集中なら何もしない）
   async function reconnectVault({ quiet = false } = {}) {
-    if (!vaultClient || readOnlyMode) return;
+    if (!vaultClient || readOnlyMode) return null;
     clearTimeout(vaultRetryTimer);
     vaultRetryTimer = null;
     els.vaultReconnect.disabled = true;
@@ -252,19 +296,20 @@
         NT.reportError(result.error, { boundary: "editor.vault", level: quiet ? "debug" : "warn" });
         updateVaultStatus("error");
         scheduleVaultRetry();
-        return;
+        return { ok: false, error: result.error };
       }
       vaultRoot = result.value?.root || vaultRoot;
       vaultMode = true;
       vaultRetryAttempt = 0;
       updateVaultStatus("vault");
-      if (!quiet) showSnackbar("フォルダに再接続しました。");
+      if (!quiet) showSnackbar(t("save.reconnected"));
       // 控えにだけある変更を、いつもの突き合わせ（競合コピー）を通して送る
       if (vaultDirty || lastSaveError !== null || revision !== savedRevision) {
         await saveNow();
       }
       // つながらない間に AI などがフォルダに足したものを読み込む
       if (!vaultDirty && revision === savedRevision) await reloadFromVault();
+      return { ok: true };
     } finally {
       els.vaultReconnect.disabled = false;
     }
@@ -324,7 +369,7 @@
     const diff = timestamp - now();
     const absolute = Math.abs(diff);
 
-    if (absolute < 60_000) return "たった今";
+    if (absolute < 60_000) return t("time.justNow");
     if (absolute < 3_600_000) {
       return relativeFormatter.format(Math.round(diff / 60_000), "minute");
     }
@@ -335,7 +380,7 @@
       return relativeFormatter.format(Math.round(diff / 86_400_000), "day");
     }
 
-    return new Intl.DateTimeFormat("ja-JP", {
+    return new Intl.DateTimeFormat(t("locale.intl"), {
       year: "numeric",
       month: "short",
       day: "numeric",
@@ -388,7 +433,7 @@
   function nextTabNumber(doc) {
     const titles = new Set(doc.tabs.map((tab) => tab.title));
     let index = doc.tabs.length + 1;
-    while (titles.has(`タブ ${index}`)) index += 1;
+    while (titles.has(t("tab.defaultTitle", { number: index }))) index += 1;
     return index;
   }
 
@@ -463,7 +508,7 @@
       // フォルダは使えるので画面は開くが、ブラウザのノートは移せていない。
       // 下で loadError を消すので、ここで利用者に知らせる
       showSnackbar(
-        "このブラウザに保存していたノートを読み込めなかったため、フォルダには移していません。",
+        t("save.localNotMoved"),
         "",
         null,
         15000
@@ -498,6 +543,7 @@
     els.vaultStatus.dataset.state = stateName;
     els.saveStatus.dataset.vault = stateName;
     renderSaveStatus();
+    settings.refreshConnection();
   }
 
   /* ---------- 保存先（iCloud Drive など） ---------- */
@@ -651,7 +697,7 @@
       applyView();
       if (effects.conflictCount > 0) {
         showSnackbar(
-          "フォルダの内容と食い違いました。この画面の内容を「競合コピー」として残しました。",
+          t("save.conflictCopied"),
           "",
           null,
           9000
@@ -768,11 +814,11 @@
 
   function renderSaveStatus() {
     const labels = {
-      saved: "保存済み",
-      pending: "未保存",
-      saving: "保存中…",
-      unsynced: "未同期",
-      error: "保存できません",
+      saved: t("save.saved"),
+      pending: t("save.pending"),
+      saving: t("save.saving"),
+      unsynced: t("save.unsynced"),
+      error: t("save.error"),
     };
     const stateName = els.saveStatus.dataset.state;
     const connection = els.saveStatus.dataset.vault;
@@ -781,10 +827,14 @@
       stateName === "saved" && connection === "error" ? "unsynced" : stateName;
     els.saveStatus.dataset.save = indicatorState;
     els.vaultStatus.dataset.save = indicatorState;
+    // フォルダに保存しているなら同期の矢印、ブラウザの中だけならフロッピーディスク
+    const iconName = connection === "vault" || connection === "error" ? "sync" : "disk";
+    els.saveStatus.dataset.icon = iconName;
+    els.vaultStatus.dataset.icon = iconName;
     // 書き終えていても、フォルダとつながっていなければそれを伝える
     const label =
       connection === "error" && stateName === "saved"
-        ? "フォルダに接続できません"
+        ? t("save.folderUnreachable")
         : labels[stateName];
     els.vaultStatusText.textContent = label;
     els.saveStatus.setAttribute("aria-label", label);
@@ -794,16 +844,18 @@
     }
     if (!els.saveDetails.open) return;
     els.saveDetailsState.textContent = label;
-    els.saveDetailsLocation.textContent = vaultMode && vaultRoot ? vaultRoot : "このブラウザ";
+    els.saveDetailsLocation.textContent = vaultMode && vaultRoot ? vaultRoot : t("save.thisBrowser");
     els.saveDetailsError.textContent =
       lastSaveError?.message ||
       (vaultDirty
-        ? "フォルダに書けなかった変更は、このブラウザに控えてあります。つながりしだい自動で送ります。"
+        ? t("save.keptInBrowser")
         : "");
     els.saveDetailsError.hidden = !els.saveDetailsError.textContent;
     els.vaultReconnect.hidden = connection !== "error";
     // 保存先を選べるのは sympl-host につながっているときだけ
     els.saveDetailsChange.hidden = connection !== "vault" || readOnlyMode;
+    // ブラウザの中だけに保存しているときは、sympl-host の入れ方へ案内する
+    els.saveDetailsAi.hidden = connection !== "local";
   }
 
   function openSaveDetails() {
@@ -1018,9 +1070,7 @@
 
       const meta = document.createElement("span");
       meta.className = "doc-meta";
-      meta.textContent = `${doc.tabs.length} タブ ・ ${relativeTime(
-        doc.updatedAt
-      )}`;
+      meta.textContent = t("doc.meta", { count: doc.tabs.length, time: relativeTime(doc.updatedAt) });
 
       copy.append(name, meta);
       button.append(iconWrap, copy);
@@ -1030,10 +1080,10 @@
       menuButton.type = "button";
       menuButton.className = "icon-btn doc-row-menu";
       menuButton.dataset.menuDocId = doc.id;
-      menuButton.setAttribute("aria-label", `${doc.title}の操作`);
+      menuButton.setAttribute("aria-label", t("doc.actionsFor", { title: doc.title }));
       menuButton.setAttribute("aria-haspopup", "menu");
       menuButton.setAttribute("aria-expanded", "false");
-      menuButton.title = "ドキュメントの操作";
+      menuButton.title = t("doc.actions");
       menuButton.append(icon("more"));
       menuButton.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -1050,9 +1100,9 @@
       els.railEmpty.hidden = false;
       els.railEmpty.textContent =
         loadError !== null
-          ? "保存データを読み込めなかったため、一覧を表示できません。"
+          ? t("rail.loadFailed")
           : state.documents.length === 0
-            ? "まだドキュメントがありません。検索欄の右の「＋」から作成できます。"
+            ? t("rail.empty")
             : NT.ui.searchEmptyMessage(els.docSearch.value);
     } else {
       els.railEmpty.hidden = true;
@@ -1068,9 +1118,7 @@
     const meta = row.querySelector(".doc-meta");
     if (name) name.textContent = doc.title;
     if (meta) {
-      meta.textContent = `${doc.tabs.length} タブ ・ ${relativeTime(
-        doc.updatedAt
-      )}`;
+      meta.textContent = t("doc.meta", { count: doc.tabs.length, time: relativeTime(doc.updatedAt) });
     }
   }
 
@@ -1120,7 +1168,7 @@
       tabButton.setAttribute("aria-selected", String(active));
       tabButton.setAttribute("aria-controls", "editor-panel");
       tabButton.tabIndex = active ? 0 : -1;
-      tabButton.title = `${tab.title}（ダブルクリックで名前を変更）`;
+      tabButton.title = t("tab.titleHint", { title: tab.title });
 
       const label = document.createElement("span");
       label.className = "tab-label";
@@ -1159,7 +1207,7 @@
       const more = document.createElement("span");
       more.className = "tab-more";
       more.setAttribute("aria-hidden", "true");
-      more.title = "タブの操作";
+      more.title = t("tab.actions");
       more.innerHTML = '<svg class="icon"><use href="#i-more"/></svg>';
       more.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -1225,7 +1273,7 @@
       currentModelTabId = null;
       imageZones.clear();
       els.documentStats.textContent = "";
-      setValidationStatus("idle", "");
+      setProblems(null);
       return;
     }
 
@@ -1416,7 +1464,7 @@
 
     const { doc, tab } = found;
     if (doc.tabs.length <= 1) {
-      showSnackbar("最後のタブは削除できません。");
+      showSnackbar(t("tab.lastCannotDeleteNotice"));
       return;
     }
 
@@ -1452,7 +1500,7 @@
     updateDocRow(doc);
     scheduleSave();
 
-    showSnackbar(`「${tab.title}」を削除しました。`, "元に戻す", () => {
+    showSnackbar(t("tab.deleted", { title: tab.title }), t("common.undo"), () => {
       undoDeleteTab();
     });
 
@@ -1493,7 +1541,7 @@
     renderWorkspace();
     applyView();
     scheduleSave();
-    showSnackbar("タブを元に戻しました。");
+    showSnackbar(t("tab.restored"));
 
     requestAnimationFrame(() => {
       document.getElementById(`tab-${pending.tab.id}`)?.focus();
@@ -1556,6 +1604,8 @@
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
+      x: event.clientX,
+      scrollFrame: 0,
       dragging: false,
     };
 
@@ -1583,11 +1633,16 @@
     }
 
     event.preventDefault();
+    tabDrag.x = event.clientX;
+    placeDraggedTab(event.clientX);
+    updateTabDragScroll();
+  }
 
+  // ドラッグ中のタブを、ポインタの位置に合わせて並べ替える
+  function placeDraggedTab(x) {
     const items = [...els.tabs.querySelectorAll(".tab-item")].filter(
       (item) => item !== tabDrag.item
     );
-    const x = event.clientX;
     const reference =
       items.find((item) => {
         const rect = item.getBoundingClientRect();
@@ -1606,11 +1661,43 @@
     }
   }
 
+  // タブの列の端（またはその外）までドラッグしたら、列を横にスクロールし続け、
+  // 見えていなかったタブの先まで動かせるようにする。端に近いほど速い
+  const TAB_DRAG_EDGE = 48;
+  const TAB_DRAG_MAX_SPEED = 14;
+
+  function tabDragScrollSpeed(x) {
+    const rect = els.tabs.getBoundingClientRect();
+    const left = rect.left + TAB_DRAG_EDGE - x;
+    const right = x - (rect.right - TAB_DRAG_EDGE);
+    const depth = left > 0 ? -left : right > 0 ? right : 0;
+    const ratio = Math.max(-1, Math.min(1, depth / TAB_DRAG_EDGE));
+    return Math.round(ratio * TAB_DRAG_MAX_SPEED);
+  }
+
+  function updateTabDragScroll() {
+    if (!tabDrag?.dragging || tabDrag.scrollFrame) return;
+    const step = () => {
+      const drag = tabDrag;
+      if (!drag?.dragging) return;
+      drag.scrollFrame = 0;
+      const speed = tabDragScrollSpeed(drag.x);
+      if (!speed) return;
+      const before = els.tabs.scrollLeft;
+      els.tabs.scrollLeft = before + speed;
+      if (els.tabs.scrollLeft === before) return; // 端まで来た
+      placeDraggedTab(drag.x);
+      drag.scrollFrame = requestAnimationFrame(step);
+    };
+    tabDrag.scrollFrame = requestAnimationFrame(step);
+  }
+
   function handleTabPointerUp(event) {
     if (!tabDrag || event.pointerId !== tabDrag.pointerId) return;
 
     const drag = tabDrag;
     tabDrag = null;
+    cancelAnimationFrame(drag.scrollFrame);
 
     try {
       drag.tabButton.releasePointerCapture(drag.pointerId);
@@ -1636,6 +1723,7 @@
 
     const drag = tabDrag;
     tabDrag = null;
+    cancelAnimationFrame(drag.scrollFrame);
     drag.item.classList.remove("dragging");
     document.body.classList.remove("tab-dragging");
 
@@ -1737,7 +1825,7 @@
     if (!doc) return;
 
     pendingDeleteDocId = doc.id;
-    els.confirmText.textContent = `「${doc.title}」と ${doc.tabs.length} 個のタブを削除します。この操作は取り消せません。`;
+    els.confirmText.textContent = t("doc.confirmDelete", { title: doc.title, count: doc.tabs.length });
     els.confirmDialog.showModal();
   }
 
@@ -1772,7 +1860,7 @@
     renderWorkspace();
     applyView();
     scheduleSave();
-    showSnackbar(`「${doc.title}」を削除しました。`);
+    showSnackbar(t("doc.deleted", { title: doc.title }));
 
     requestAnimationFrame(() => {
       if (!wasActive) {
@@ -1829,14 +1917,14 @@
     els.docLayout.hidden = !doc;
     els.noDoc.hidden = Boolean(doc);
     els.noDocTitle.textContent = hasDocuments
-      ? "ドキュメントを選択してください"
-      : "ノートをはじめましょう";
+      ? t("empty.selectTitle")
+      : t("empty.startTitle");
     els.noDocText.textContent = hasDocuments
-      ? "左の一覧からドキュメントを選ぶか、新規で作成します。"
-      : "YAML 形式でメモやタスクを整理できます。ドキュメントごとに複数のタブを作れます。";
+      ? t("empty.selectBody")
+      : t("empty.startBody");
     els.emptyNewDocLabel.textContent = hasDocuments
-      ? "新しいドキュメント"
-      : "最初のドキュメントを作成";
+      ? t("empty.createNew")
+      : t("empty.createFirst");
 
     if (!doc) {
       tabSearch.setOpen(false, { restoreFocus: false });
@@ -1871,8 +1959,8 @@
       const open = isDrawerOpen();
       els.toggleRail.setAttribute("aria-expanded", String(open));
       const label = open
-        ? "ドキュメント一覧を閉じる"
-        : "ドキュメント一覧を開く";
+        ? t("rail.close")
+        : t("rail.open");
       els.toggleRail.setAttribute("aria-label", label);
       els.toggleRail.title = label;
       return;
@@ -1881,8 +1969,8 @@
     const open = els.app.dataset.rail !== "closed";
     els.toggleRail.setAttribute("aria-expanded", String(open));
     const label = open
-      ? "ドキュメント一覧を折りたたむ"
-      : "ドキュメント一覧を開く";
+      ? t("rail.collapse")
+      : t("rail.open");
     els.toggleRail.setAttribute("aria-label", label);
     els.toggleRail.title = label;
   }
@@ -1911,6 +1999,8 @@
       }
     }
 
+    // ボタンで開け閉めしたときだけ動かす（読み込み直したときは、閉じた状態で出す）
+    els.app.dataset.railMotion = "on";
     applyRailLayout();
 
     if (collapsed && hadFocus) {
@@ -1987,18 +2077,18 @@
       anchor,
       [
         {
-          label: "タブ名を変更",
+          label: t("tab.rename"),
           iconName: "edit",
           onSelect: () => openRenameDialog("tab", tab.id),
         },
         {
-          label: "左へ移動",
+          label: t("tab.moveLeft"),
           iconName: "back",
           disabled: doc.tabs.findIndex((candidate) => candidate.id === tab.id) === 0,
           onSelect: () => moveTab(tab.id, -1),
         },
         {
-          label: "右へ移動",
+          label: t("tab.moveRight"),
           iconName: "forward",
           disabled:
             doc.tabs.findIndex((candidate) => candidate.id === tab.id) ===
@@ -2006,15 +2096,15 @@
           onSelect: () => moveTab(tab.id, 1),
         },
         {
-          label: "タブを削除",
+          label: t("tab.delete"),
           iconName: "trash",
           danger: true,
           disabled: doc.tabs.length <= 1,
-          title: doc.tabs.length <= 1 ? "最後のタブは削除できません" : "",
+          title: doc.tabs.length <= 1 ? t("tab.lastCannotDelete") : "",
           onSelect: () => deleteTab(tab.id),
         },
       ],
-      "タブの操作"
+      t("tab.actions")
     );
   }
 
@@ -2026,22 +2116,22 @@
       anchor,
       [
         {
-          label: "名前を変更",
+          label: t("doc.rename"),
           iconName: "edit",
           onSelect: () => openRenameDialog("document", doc.id),
         },
         {
-          label: "削除",
+          label: t("common.delete"),
           iconName: "trash",
           danger: true,
           onSelect: () => requestDeleteDocument(doc.id),
         },
       ],
-      "ドキュメントの操作"
+      t("doc.actions")
     );
   }
 
-  function openMenu(anchor, items, label = "操作") {
+  function openMenu(anchor, items, label = t("menu.label")) {
     closeMenu({ restoreFocus: false });
     menuReturnFocus = anchor;
     els.contextMenu.setAttribute("aria-label", label);
@@ -2172,14 +2262,14 @@
       const found = findTabById(id);
       if (!found) return;
       currentTitle = found.tab.title;
-      dialogTitle = "タブ名を変更";
-      fieldLabel = "タブ名";
+      dialogTitle = t("rename.tabTitle");
+      fieldLabel = t("rename.tabLabel");
     } else {
       const doc = state.documents.find((candidate) => candidate.id === id);
       if (!doc) return;
       currentTitle = doc.title;
-      dialogTitle = "ドキュメント名を変更";
-      fieldLabel = "ドキュメント名";
+      dialogTitle = t("rename.docTitle");
+      fieldLabel = t("rename.docLabel");
     }
 
     closeMenu({ restoreFocus: false });
@@ -2292,7 +2382,7 @@
       }
 
       globalThis.MonacoEnvironment = {
-        locale: "ja",
+        locale: t("locale.short"),
         getWorker(_moduleId, label) {
           const workerLabel = label || "editorWorkerService";
           return new Worker(
@@ -2443,7 +2533,9 @@
     const lineHeight = 25;
     editor = monaco.editor.create(els.editorHost, {
       model: null,
-      readOnly: readOnlyMode,
+      readOnly: readOnlyMode || viewMode,
+      domReadOnly: viewMode,
+      readOnlyMessage: { value: t("editor.viewModeMessage") },
       theme: preferredTheme(),
       fontFamily: uiFont,
       fontSize: 15,
@@ -2493,11 +2585,17 @@
         invisibleCharacters: false,
       },
       accessibilitySupport: "auto",
-      ariaLabel: "YAML ノートのエディタ",
+      ariaLabel: t("editor.ariaLabel"),
       contextmenu: true,
       fixedOverflowWidgets: true,
       suggest: { showWords: false },
     });
+    applyViewModeToInput();
+    if (viewModeAvailable) {
+      // getDomNode() はモデルが無いうちは null で、textarea もタブごとに替わる。外枠で受ける
+      els.editorHost.addEventListener("focusin", applyViewModeToInput, true);
+      editor.onDidChangeModel(() => applyViewModeToInput());
+    }
     NT.editorInput.install(editor, monaco, {
       isReadOnly: () => readOnlyMode,
       getSettings: () => settings.get(),
@@ -2539,7 +2637,7 @@
         if (isWordLike) words++;
       }
     }
-    els.documentStats.textContent = `${model.getLineCount()} lines・${words} words`;
+    els.documentStats.textContent = t("editor.stats", { lines: model.getLineCount(), words });
   }
 
   function scheduleValidation(model) {
@@ -2552,11 +2650,95 @@
     }, VALIDATION_DELAY);
   }
 
-  function setValidationStatus(stateName, label, detail = "") {
-    els.statusValidation.dataset.state = stateName;
-    els.statusValidation.textContent = label;
-    if (detail) els.statusValidation.title = detail;
-    else els.statusValidation.removeAttribute("title");
+  /* ---------- YAML のエラー（右下の ☒ 件数と、その一覧） ---------- */
+
+  function setProblems(list) {
+    problems = list;
+    const count = list ? list.length : 0;
+    els.problemsButton.hidden = list === null;
+    els.problemsButton.dataset.count = String(count);
+    els.problemsCount.textContent = String(count);
+    const label = count ? t("problems.count", { count }) : t("problems.noneLabel");
+    els.problemsButton.setAttribute("aria-label", label);
+    els.problemsButton.title = label;
+    if (list === null) closeProblems();
+    if (!els.problemsPanel.hidden) renderProblemList();
+  }
+
+  function renderProblemList() {
+    const list = problems || [];
+    els.problemsEmpty.hidden = list.length > 0;
+    els.problemsList.replaceChildren(
+      ...list.map((problem) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "problems-item";
+        const where = document.createElement("span");
+        where.className = "problems-where";
+        where.textContent = t("problems.line", { line: problem.line });
+        const message = document.createElement("span");
+        message.className = "problems-message";
+        message.textContent = problem.message;
+        button.append(where, message);
+        button.addEventListener("click", () => jumpToProblem(problem));
+        item.append(button);
+        return item;
+      })
+    );
+  }
+
+  function openProblems() {
+    renderProblemList();
+    els.problemsPanel.hidden = false;
+    els.problemsButton.setAttribute("aria-expanded", "true");
+    const first = els.problemsList.querySelector("button");
+    (first || els.problemsPanel).focus?.();
+  }
+
+  function closeProblems({ restoreFocus = false } = {}) {
+    if (els.problemsPanel.hidden) return;
+    els.problemsPanel.hidden = true;
+    els.problemsButton.setAttribute("aria-expanded", "false");
+    if (restoreFocus) els.problemsButton.focus();
+  }
+
+  function jumpToProblem(problem) {
+    closeProblems();
+    if (!editor) return;
+    const model = editor.getModel();
+    if (!model) return;
+    const lineNumber = Math.min(Math.max(problem.line, 1), model.getLineCount());
+    const column = Math.min(Math.max(problem.column, 1), model.getLineMaxColumn(lineNumber));
+    editor.setPosition({ lineNumber, column });
+    editor.revealPositionInCenterIfOutsideViewport({ lineNumber, column });
+    editor.focus();
+  }
+
+  function bindProblemEvents() {
+    els.problemsButton.addEventListener("click", () => {
+      if (els.problemsPanel.hidden) openProblems();
+      else closeProblems();
+    });
+    els.problems.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !els.problemsPanel.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeProblems({ restoreFocus: true });
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const items = [...els.problemsList.querySelectorAll("button")];
+      if (!items.length || els.problemsPanel.hidden) return;
+      event.preventDefault();
+      const index = items.indexOf(document.activeElement);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      items[(index + step + items.length) % items.length].focus();
+    });
+    // 一覧の外を押したら閉じる
+    document.addEventListener("pointerdown", (event) => {
+      if (!els.problems.contains(event.target)) closeProblems();
+    });
   }
 
   function validateNow(model) {
@@ -2565,14 +2747,14 @@
     updateDocumentStats(model, text);
     const yaml = globalThis.jsyaml;
     if (!yaml || !monaco) {
-      setValidationStatus("idle", "");
+      setProblems(null);
       return;
     }
 
     try {
       yaml.loadAll(text, { schema: yaml.DEFAULT_SCHEMA });
       monaco.editor.setModelMarkers(model, VALIDATION_OWNER, []);
-      setValidationStatus("ok", "OK");
+      if (model === editor?.getModel()) setProblems([]);
     } catch (error) {
       const mark = error?.mark;
       const lineCount = model.getLineCount();
@@ -2586,10 +2768,8 @@
         maxColumn
       );
       const endColumn = Math.min(maxColumn, column + 1);
-      const message = String(
-        error?.reason || error?.message || "YAML の構文エラー"
-      )
-        .split("\n")[0]
+      const message = NT.yamlErrors
+        .translate(String(error?.reason || error?.message || "").split("\n")[0])
         .slice(0, 200);
 
       monaco.editor.setModelMarkers(model, VALIDATION_OWNER, [
@@ -2605,7 +2785,7 @@
       ]);
 
       if (model === editor?.getModel()) {
-        setValidationStatus("error", "NG", message);
+        setProblems([{ line, column, message }]);
       }
     }
   }
@@ -2620,10 +2800,21 @@
     els.drawerClose.addEventListener("click", () => closeDrawer());
     els.drawerScrim.addEventListener("click", () => closeDrawer());
     els.openHelp.addEventListener("click", openHelp);
+    if (viewModeAvailable) {
+      applyViewModeToInput();
+      els.editModeRow.hidden = false;
+      els.editMode.checked = !viewMode;
+      els.editMode.addEventListener("change", () => setViewMode(!els.editMode.checked));
+    }
     els.openSettings.addEventListener("click", openSettings);
     settings.bindEvents();
     els.reloadPage.addEventListener("click", () => location.reload());
     els.vaultStatus.addEventListener("click", openSaveDetails);
+    bindProblemEvents();
+    els.saveDetailsAi.addEventListener("click", () => {
+      els.saveDetails.close();
+      openSettings();
+    });
     els.saveDetailsChange.addEventListener("click", () => {
       els.saveDetails.close();
       locationDialog.requestLocationSettings();
@@ -2632,13 +2823,15 @@
     tabSearch.bindEvents();
 
     els.docSearch.addEventListener("input", renderRail);
+    NT.searchClear.attach(els.docSearch, document.getElementById("doc-search-clear"));
+    NT.searchClear.attach(document.getElementById("tab-search-input"), document.getElementById("tab-search-clear"));
     els.docSearch.addEventListener("keydown", (event) => {
       if (isImeKey(event)) return;
       if (event.key === "Escape" && els.docSearch.value) {
         event.preventDefault();
         event.stopPropagation();
         els.docSearch.value = "";
-        renderRail();
+        els.docSearch.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
 
@@ -2648,7 +2841,7 @@
       event.preventDefault();
       const title = els.renameInput.value.trim();
       if (!title) {
-        els.renameInput.setCustomValidity("名前を入力してください");
+        els.renameInput.setCustomValidity(t("rename.required"));
         els.renameInput.reportValidity();
         return;
       }
@@ -2716,11 +2909,13 @@
 
     els.tabs.addEventListener("keydown", handleTabListKeydown);
     els.tabs.addEventListener("pointerdown", handleTabPointerDown);
-    els.tabs.addEventListener("pointermove", handleTabPointerMove, {
+    // 動かしたタブは並べ替えのたびに DOM の中を移るので、ポインタのキャプチャが
+    // 外れることがある。タブの列の外で離しても終わらせるよう、window で受ける
+    window.addEventListener("pointermove", handleTabPointerMove, {
       passive: false,
     });
-    els.tabs.addEventListener("pointerup", handleTabPointerUp);
-    els.tabs.addEventListener("pointercancel", handleTabPointerCancel);
+    window.addEventListener("pointerup", handleTabPointerUp);
+    window.addEventListener("pointercancel", handleTabPointerCancel);
     els.contextMenu.addEventListener("keydown", handleMenuKeydown);
 
     els.confirmDialog.addEventListener("close", handleConfirmClose);
@@ -2907,7 +3102,7 @@
 
   function updateVersion() {
     const version = globalThis.chrome?.runtime?.getManifest?.().version;
-    els.appVersion.textContent = version ? `Sympl v${version}` : "開発版";
+    els.appVersion.textContent = version ? t("rail.version", { version }) : t("rail.devVersion");
   }
 
   function applyInitialView() {
@@ -2948,7 +3143,7 @@
       revision += 1;
       await saveNow();
       if (revision !== savedRevision || lastSaveError !== null) {
-        showSnackbar("保存できなかったため、タブで開けません。", "", null, 6000);
+        showSnackbar(t("app.openInTabUnsaved"), "", null, 6000);
         return;
       }
       const response = await chrome.runtime.sendMessage({
@@ -2960,7 +3155,38 @@
       window.close();
     } catch (error) {
       NT.reportError(error, { boundary: "editor.surface" });
-      showSnackbar("タブで開けませんでした。", "", null, 6000);
+      showSnackbar(t("app.openInTabFailed"), "", null, 6000);
+    }
+  }
+
+  // Monaco は読み取り専用でも内部の textarea にフォーカスを入れる（タップやタブの切り替え）。
+  // Android はそこでキーボードを出すので、閲覧モードの間は textarea を readonly・inputmode="none" にする。
+  // Monaco は設定が変わるたびに readonly を付け直し（domReadOnly が無いと外す）、タブを替えると
+  // textarea ごと作り直すので、domReadOnly を閲覧モードに合わせ、inputmode はタブを替えたときと
+  // フォーカスのたびに付け直す
+  function applyViewModeToInput() {
+    // Monaco はモデル（タブ）を替えるたびに textarea を作り直すので、毎回 editorHost から探す
+    const input = els.editorHost?.querySelector(".monaco-editor textarea");
+    if (!input) return;
+    if (viewMode) {
+      input.setAttribute("inputmode", "none");
+      input.setAttribute("readonly", "");
+    } else {
+      input.removeAttribute("inputmode");
+      if (!readOnlyMode) input.removeAttribute("readonly");
+    }
+  }
+
+  function setViewMode(next) {
+    viewMode = next;
+    editor?.updateOptions({ readOnly: readOnlyMode || viewMode, domReadOnly: viewMode });
+    applyViewModeToInput();
+    if (viewMode) {
+      // 開いているキーボードを閉じる
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    } else {
+      closeDrawer({ restoreFocus: false });
+      editor?.focus();
     }
   }
 
@@ -3021,6 +3247,9 @@
   async function init() {
     // ショートカットの表記を OS に合わせる（macOS は ⌘⇧Z、Windows / Linux は Ctrl+Shift+Z）
     NT.ui.applyKeyLabels(document);
+    for (const slot of document.querySelectorAll(".save-indicator")) {
+      slot.replaceWith(NT.saveIcon.create());
+    }
     updateVersion();
     await detectSurface();
     bindLockUi();
@@ -3070,7 +3299,7 @@
 
     if (vaultImported) {
       showSnackbar(
-        "このブラウザのノートをフォルダに移しました。",
+        t("save.movedToFolder"),
         "",
         null,
         9000

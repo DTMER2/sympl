@@ -14,8 +14,9 @@
  */
 (function (root) {
   "use strict";
+  const { t } = root.NT?.i18n ?? require("../lib/i18n.js");
 
-  const LOCATION_SUBMIT_LABEL = "この保存先を使う";
+  const LOCATION_SUBMIT_LABEL = t("location.submit");
 
   function create(deps) {
     const NT = root.NT;
@@ -64,7 +65,7 @@
         return;
       }
       deps.showSnackbar(
-        appError.message || "保存先を変更できませんでした。",
+        appError.message || t("location.changeFailed"),
         "",
         null,
         9000
@@ -95,7 +96,7 @@
         return;
       }
       deps.showSnackbar(
-        "このブラウザの中に保存しています。保存先を変えるには sympl-host を入れてください（README の「AI との連携」）。",
+        t("location.needsHost"),
         "",
         null,
         9000
@@ -105,7 +106,7 @@
     async function openLocationDialog() {
       if (!deps.vaultClient) return;
       if (deps.isReadOnly()) {
-        deps.showSnackbar("別の画面で編集中のため、保存先を変更できません。");
+        deps.showSnackbar(t("location.lockedElsewhere"));
         return;
       }
 
@@ -145,7 +146,7 @@
       }
       if (els.current) {
         els.current.textContent = info.path
-          ? `現在の保存先: ${info.path}`
+          ? t("location.current", { path: info.path })
           : "";
       }
       if (els.submit) {
@@ -182,7 +183,7 @@
       try {
         if (!(await deps.prepareLocationSwitch())) {
           setLocationNote(
-            "今のフォルダに送れていない変更があるため、保存先を変更できません。つながってからもう一度お試しください。"
+            t("location.unsentChanges")
           );
           return;
         }
@@ -194,9 +195,9 @@
         if (!result.ok) {
           if (!confirming && result.error.hostCode === "CONFLICT") {
             pendingLocationConfirm = locationKey;
-            els.submit.textContent = "この保存先に切り替える";
+            els.submit.textContent = t("location.submitSwitch");
             setLocationNote(
-              `${result.error.message} 切り替えると、いまのノートは元の保存先に残ります。`
+              t("location.switchKeepsOld", { message: result.error.message })
             );
             return;
           }
@@ -208,8 +209,8 @@
         resetLocationConfirm();
         deps.showSnackbar(
           base === "icloud"
-            ? "保存先を iCloud Drive に変更しました。iCloud と同期されます。"
-            : "保存先を変更しました。"
+            ? t("location.changedIcloud")
+            : t("location.changed")
         );
       } catch (error) {
         showLocationError(error);

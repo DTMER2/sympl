@@ -4,7 +4,7 @@
  * lib/editor-launcher.js, shared with My New Tab.
  * A tab is opened on install, because a side panel needs a user gesture.
  */
-importScripts("lib/errors.js", "lib/editor-launcher.js");
+importScripts("locales/ja.js", "lib/i18n.js", "lib/errors.js", "lib/editor-launcher.js");
 
 NT.installGlobalHandlers(self, "sw");
 NT.editorLauncher.install({ openOnInstall: true });

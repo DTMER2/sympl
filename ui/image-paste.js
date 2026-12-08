@@ -13,6 +13,7 @@
  */
 (function (root) {
   "use strict";
+  const { t } = root.NT?.i18n ?? require("../lib/i18n.js");
 
   const NT = (root.NT = root.NT || {});
 
@@ -190,7 +191,7 @@
         NT.reportError(NT.toAppError(error, "STORAGE_WRITE", "editor.images"), {
           level: "warn",
         });
-        showSnackbar("画像を貼り付けられませんでした。");
+        showSnackbar(t("image.pasteFailed"));
       }
     }
 

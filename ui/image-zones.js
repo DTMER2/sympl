@@ -16,6 +16,7 @@
  */
 (function (root) {
   "use strict";
+  const { t } = root.NT?.i18n ?? require("../lib/i18n.js");
 
   const NT = (root.NT = root.NT || {});
 
@@ -241,9 +242,9 @@
       const deleteButton = document.createElement("button");
       deleteButton.type = "button";
       deleteButton.className = "note-image-delete";
-      deleteButton.setAttribute("aria-label", "画像を削除");
+      deleteButton.setAttribute("aria-label", t("image.delete"));
       deleteButton.setAttribute("aria-keyshortcuts", "Delete Backspace");
-      deleteButton.title = "画像を削除";
+      deleteButton.title = t("image.delete");
       deleteButton.append(icon("close"));
       deleteButton.addEventListener("click", (event) => {
         event.preventDefault();
@@ -254,8 +255,8 @@
       const preview = document.createElement("button");
       preview.type = "button";
       preview.className = "note-image-preview";
-      preview.setAttribute("aria-label", "貼り付け画像を拡大");
-      preview.title = "クリック、または Enter キーで拡大";
+      preview.setAttribute("aria-label", t("image.enlarge"));
+      preview.title = t("image.enlargeHint");
       const image = document.createElement("img");
       image.src = getImageObjectUrl(record);
       image.alt = "";
@@ -271,8 +272,8 @@
       const handle = document.createElement("button");
       handle.type = "button";
       handle.className = "note-image-resize";
-      handle.setAttribute("aria-label", "画像の幅を変更");
-      handle.title = "ドラッグ、または ← → キーで幅を変更";
+      handle.setAttribute("aria-label", t("image.resize"));
+      handle.title = t("image.resizeHint");
       handle.append(icon("image-resize"));
 
       handle.addEventListener("pointerdown", (event) => {
@@ -377,7 +378,7 @@
       };
       finishImageRemoval = finish;
       cancelMotion = afterImageMotion(figure, "note-image-exit", finish);
-      showSnackbar("画像を削除しました。");
+      showSnackbar(t("image.deleted"));
     }
 
     function findImageReference(model, reference) {
@@ -420,7 +421,7 @@
       const figure = document.createElement("figure");
       figure.className = "note-image note-image-missing";
       figure.style.width = "360px";
-      figure.textContent = `画像が見つかりません（${reference.id}）`;
+      figure.textContent = t("image.missing", { id: reference.id });
       wrapper.append(figure);
       return wrapper;
     }
