@@ -27,6 +27,7 @@
       autoConvert: $("setting-auto-convert"),
       halfWidthColon: $("setting-half-width-colon"),
       halfWidthRow: $("setting-half-width-row"),
+      enterColon: $("setting-enter-colon"),
       ai: $("settings-ai"),
       aiStatus: $("settings-ai-status"),
       aiCommand: $("settings-ai-command"),
@@ -72,6 +73,11 @@
       // 自動変換がオフのあいだ、半角の設定は選べない（値は残す）
       els.halfWidthColon.disabled = !current.autoConvert;
       els.halfWidthRow.dataset.disabled = String(!current.autoConvert);
+      for (const radio of els.enterColon.querySelectorAll("input[type=radio]")) {
+        radio.checked = radio.value === current.enterColon;
+        radio.disabled = !current.autoConvert;
+      }
+      els.enterColon.dataset.disabled = String(!current.autoConvert);
     }
 
     function open() {
@@ -195,6 +201,13 @@
           );
         });
       }
+      els.enterColon.addEventListener("change", (event) => {
+        const value = event.target?.value;
+        if (!event.target?.checked) return;
+        save({ ...current, enterColon: value }).catch((error) =>
+          reportError(error, { boundary: "editor.settings", level: "warn" })
+        );
+      });
     }
 
     return { get, load, open, bindEvents, refreshConnection };

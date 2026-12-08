@@ -2201,6 +2201,47 @@ body.image-resizing * {
   min-width: 0;
 }
 
+/* 選択肢から選ぶ設定（Enter で「: 」を付けるか） */
+.settings-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+
+.settings-choice[data-disabled="true"] {
+  opacity: var(--md-sys-state-disabled-opacity);
+}
+
+.settings-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  color: var(--md-sys-color-on-surface);
+  font-size: var(--md-sys-typescale-body-medium-size);
+  line-height: var(--md-sys-typescale-body-medium-line-height);
+  cursor: pointer;
+}
+
+.settings-choice[data-disabled="true"] .settings-option {
+  cursor: default;
+}
+
+.settings-option input {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin: 0.25em 0 0;
+  accent-color: var(--md-sys-color-primary);
+}
+
+.settings-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
 .settings-toggle-label {
   color: var(--md-sys-color-on-surface);
   font-size: var(--md-sys-typescale-body-large-size);

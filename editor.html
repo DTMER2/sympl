@@ -449,6 +449,32 @@
           </span>
           <input type="checkbox" class="settings-switch" id="setting-half-width-colon" role="switch" aria-labelledby="setting-half-width-colon-label" aria-describedby="setting-half-width-colon-note">
         </label>
+        <div class="settings-choice" id="setting-enter-colon" role="radiogroup" aria-labelledby="setting-enter-colon-label" aria-describedby="setting-enter-colon-note">
+          <span class="settings-toggle-copy">
+            <span class="settings-toggle-label" id="setting-enter-colon-label" data-i18n="settings.enterColon"></span>
+            <span class="settings-toggle-note" id="setting-enter-colon-note" data-i18n="settings.enterColonNote"></span>
+          </span>
+          <label class="settings-option">
+            <input type="radio" name="setting-enter-colon" value="keys">
+            <span class="settings-option-copy">
+              <span data-i18n="settings.enterColonKeys"></span>
+              <span class="settings-toggle-note" data-i18n="settings.enterColonKeysNote"></span>
+            </span>
+          </label>
+          <label class="settings-option">
+            <input type="radio" name="setting-enter-colon" value="always">
+            <span class="settings-option-copy">
+              <span data-i18n="settings.enterColonAlways"></span>
+              <span class="settings-toggle-note" data-i18n="settings.enterColonAlwaysNote"></span>
+            </span>
+          </label>
+          <label class="settings-option">
+            <input type="radio" name="setting-enter-colon" value="off">
+            <span class="settings-option-copy">
+              <span data-i18n="settings.enterColonOff"></span>
+            </span>
+          </label>
+        </div>
       </section>
       <section class="settings-section settings-ai" id="settings-ai" aria-labelledby="settings-ai-heading" data-state="local">
         <h3 class="settings-heading" id="settings-ai-heading" data-i18n="settings.ai"></h3>
@@ -527,6 +553,7 @@
   <script src="lib/yaml-list.js"></script>
   <script src="lib/yaml-wrap.js"></script>
   <script src="lib/yaml-colon.js"></script>
+  <script src="lib/yaml-key-enter.js"></script>
   <script src="lib/yaml-errors.js"></script>
   <script src="ui/save-icon.js"></script>
   <script src="ui/search-clear.js"></script>

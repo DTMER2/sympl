@@ -6,8 +6,11 @@
  * 設定の「入力の自動変換」（getSettings().autoConvert）がオフなら、「：」「ー」の
  * 変換、引用符付きキーへの変換と戻し、変換中の文字の確定をすべてしない。
  * 「半角の『:』も変換する」（halfWidthColon）がオンなら、半角の「:」も直す。
+ * 日本語のキーを確定した直後の Enter で「: 」を足すか（enterColon）の判断は
+ * lib/yaml-key-enter.js。
  *
- * Classic script, after lib/yaml-list.js, lib/yaml-colon.js and lib/settings.js.
+ * Classic script, after lib/yaml-list.js, lib/yaml-colon.js, lib/yaml-key-enter.js
+ * and lib/settings.js.
  * Exposes NT.editorInput.install(editor, monaco, { isReadOnly, getSettings }).
  */
 (function (root) {
@@ -21,6 +24,7 @@
 
     installYamlListKeys();
     installYamlColonAssist();
+    installKeyEnter();
 
     // ⌘S は handleGlobalKeydown、行の移動・複製（⌥↑↓ / ⌥⇧↑↓）は Monaco の標準の
     // キー割り当てが受け持つ。ここでは YAML の配列の入力補助だけを足す
@@ -291,6 +295,132 @@
       }
 
       installQuoteKey();
+    }
+
+    // 日本語のキーを確定した直後（ENTER_WINDOW_MS 以内）の Enter で、改行の代わりに
+    // 「: 」を足す。確定の Enter とそのあとの Enter は別のイベントなので、確定を
+    // capture で見ておき（日本語入力のキーは止めない）、次の Enter だけを受ける。
+    // 足すのは別の取り消し単位で、⌘Z 1 回で「: 」だけ消える
+    function installKeyEnter() {
+      const ENTER_WINDOW_MS = 2000;
+      const container = editor.getContainerDomNode();
+      const armed = editor.createContextKey("ntKeyEnterColon", false);
+      const mode = () => NT.settingsModel.enterColonMode(getSettings());
+      let composition = null;
+      let pending = null;
+
+      const disarm = () => {
+        pending = null;
+        armed.set(false);
+      };
+      const reset = () => {
+        composition = null;
+        disarm();
+      };
+      const at = (mark) => {
+        const selections = editor.getSelections() ?? [];
+        const selection = selections[0];
+        return (
+          editor.getModel() === mark.model && selections.length === 1 && selection.isEmpty() &&
+          selection.positionLineNumber === mark.lineNumber && selection.positionColumn === mark.column
+        );
+      };
+
+      editor.onDidCompositionStart(() => {
+        reset();
+        if (mode() === "off" || isReadOnly()) return;
+        const model = editor.getModel();
+        const position = editor.getPosition();
+        if (!model || !position) return;
+        const { lineNumber, column } = position;
+        const prefix = model.getLineContent(lineNumber);
+        const start = { model, lineNumber, column, prefix, confirmed: false, text: "" };
+        // 行末で、前が字下げと「- 」だけのときに打ち始めたものだけ
+        if (column === prefix.length + 1 && at(start)) composition = start;
+      });
+
+      container.addEventListener(
+        "keydown",
+        (event) => {
+          const enter = event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
+          const plainEnter =
+            enter && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+          if (composition) composition.confirmed = plainEnter;
+          const mark = pending;
+          if (!mark) return;
+          if (
+            !plainEnter || event.isComposing || isReadOnly() || performance.now() > mark.expires ||
+            !at(mark) || mark.model.getVersionId() !== mark.version
+          ) {
+            disarm();
+            return;
+          }
+          // ほかのコマンドがこの Enter を受けても、次の Enter はふつうの改行に戻す
+          setTimeout(() => {
+            if (pending === mark) disarm();
+          }, 0);
+        },
+        true
+      );
+      container.addEventListener(
+        "compositionend",
+        (event) => {
+          if (composition) composition.text = event.data ?? "";
+        },
+        true
+      );
+
+      editor.onDidCompositionEnd(() => {
+        const finished = composition;
+        composition = null;
+        if (!finished?.confirmed || isReadOnly()) return;
+        const { model, lineNumber, prefix, text } = finished;
+        const line = prefix + text;
+        const mark = { model, lineNumber, column: line.length + 1 };
+        if (!at(mark) || model.getLineContent(lineNumber) !== line) return;
+        const separator = NT.yamlKeyEnter.separatorFor({
+          mode: mode(),
+          lines: model.getLinesContent(),
+          lineIndex: lineNumber - 1,
+          prefix,
+          committed: text,
+          yaml: root.jsyaml,
+        });
+        if (!separator) return;
+        pending = {
+          ...mark,
+          separator,
+          version: model.getVersionId(),
+          expires: performance.now() + ENTER_WINDOW_MS,
+        };
+        armed.set(true);
+      });
+
+      container.addEventListener("pointerdown", reset, true);
+      editor.onDidBlurEditorText(reset);
+      editor.onDidChangeModel(reset);
+      editor.onDidChangeModelContent(disarm);
+      editor.onDidChangeCursorSelection(() => {
+        if (pending && !at(pending)) disarm();
+      });
+      editor.addCommand(
+        monaco.KeyCode.Enter,
+        () => {
+          const mark = pending;
+          disarm();
+          if (!mark) return;
+          const { lineNumber, column, separator } = mark;
+          const caret = column + separator.length;
+          editor.pushUndoStop();
+          editor.executeEdits(
+            "yaml-key-enter",
+            [{ range: new monaco.Range(lineNumber, column, lineNumber, column), text: separator }],
+            [new monaco.Selection(lineNumber, caret, lineNumber, caret)]
+          );
+          editor.pushUndoStop();
+        },
+        "ntKeyEnterColon && editorTextFocus && !suggestWidgetVisible && !editorReadonly"
+      );
     }
 
     // 「a: b」に子は付けられない（YAML ではキーの値は文字か子のどちらか）。行末に
