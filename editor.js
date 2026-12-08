@@ -5,6 +5,7 @@
   const VALIDATION_OWNER = "yaml-notes";
   const YAML_LANGUAGE_ID = "yaml-notes";
   const RAIL_PREF_KEY = "yamlNotes.railCollapsed";
+  const DRAWER_PREF_KEY = "yamlNotes.drawerOpen";
   // 編集が止まってから保存するまでの時間。Vault 同期と打鍵がぶつからないよう長めにとる
   const SAVE_DELAY = 10000;
   const VALIDATION_DELAY = 320;
@@ -110,6 +111,7 @@
   let lastDeletedTab = null;
   let pendingDeleteDocId = null;
   let pendingRename = null;
+  let menuToggledOff = null;
   let titleEditStart = "";
   let tabDrag = null;
   let suppressTabClick = false;
@@ -136,6 +138,7 @@
 
   // 画面
   let railCollapsed = false;
+  let preferredDrawerOpen = false;
 
   // フォルダとの同期
   const vaultClient = globalThis.YamlNotesVault;
@@ -206,6 +209,8 @@
   try {
     railCollapsed =
       globalThis.localStorage?.getItem(RAIL_PREF_KEY) === "1";
+    preferredDrawerOpen =
+      globalThis.localStorage?.getItem(DRAWER_PREF_KEY) === "1";
   } catch (error) {
     // 設定を読めなくても初期状態で動作する
     NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
@@ -669,7 +674,7 @@
     revision += 1;
     savedRevision = revision;
     vaultDirty = false;
-    renderRail();
+    renderRail({ immediate: !preserveTabs });
     renderWorkspace();
     applyView();
     setSaveStatus("saved");
@@ -1064,6 +1069,92 @@
   /* ---------- Rail ---------- */
 
   const railExpansion = new Map();
+  const railRowAnimations = new Map();
+  let renderedRailQuery;
+  let railRenderPending = false;
+  let railWasVisible = false;
+  let railOpening;
+
+  function railIsVisible() {
+    return compactQuery.matches
+      ? els.app.dataset.view !== "doc" || isDrawerOpen()
+      : els.app.dataset.rail !== "closed";
+  }
+
+  function readRailRows() {
+    const top = els.docList.getBoundingClientRect().top;
+    const scroll = els.docList.scrollTop;
+    return {
+      query: railSearchText(els.docSearch.value),
+      rows: new Map([...els.docList.children].filter((row) => row.dataset.railDocId)
+        .map((row) => [row.dataset.railDocId, {
+          row,
+          top: row.getBoundingClientRect().top - top + scroll,
+        }])),
+    };
+  }
+
+  function cancelRailRowAnimations() {
+    for (const animation of railRowAnimations.values()) animation.cancel();
+    railRowAnimations.clear();
+  }
+
+  function animateRailOrder(previous, { resume = false } = {}) {
+    const current = readRailRows();
+    if (!previous || previous.query !== current.query) return;
+    const oldOrder = [...previous.rows.keys()];
+    const sameOrder = oldOrder.length === current.rows.size &&
+      [...current.rows.keys()].every((id, index) => id === oldOrder[index]);
+    if (sameOrder && !resume) return;
+
+    const style = getComputedStyle(els.docList);
+    const duration = parseFloat(style.getPropertyValue("--md-sys-motion-duration-short4"));
+    if (!duration) return;
+    const easing = style.getPropertyValue("--md-sys-motion-easing-emphasized-decelerate").trim();
+    for (const [id, { row, top }] of current.rows) {
+      const offset = (previous.rows.get(id)?.top ?? top) - top;
+      if (Math.abs(offset) < 1) continue;
+      const animation = row.animate([{ translate: `0 ${offset}px` }, { translate: "none" }], { duration, easing });
+      railRowAnimations.set(row, animation);
+      animation.finished.then(
+        () => { if (railRowAnimations.get(row) === animation) railRowAnimations.delete(row); },
+        () => {}
+      );
+    }
+  }
+
+  function updateRailOrderVisibility() {
+    const visible = railIsVisible();
+    if (railWasVisible === visible) return;
+    railWasVisible = visible;
+    if (visible) {
+      waitForRailOpening();
+      if (!railOpening && railRenderPending) renderRail();
+    } else {
+      railOpening = undefined;
+      cancelRailRowAnimations();
+    }
+  }
+
+  function waitForRailOpening() {
+    // 開閉属性を変えた直後の CSS トランジションを取得する。
+    els.docRail.getBoundingClientRect();
+    const transition = els.docRail.getAnimations()
+      .find((animation) => animation.transitionProperty === "transform");
+    if (!transition) return;
+
+    railOpening = transition;
+    function applyPendingRows() {
+      if (railOpening !== transition) return;
+      railOpening = undefined;
+      if (!railIsVisible() || !railRenderPending) return;
+      renderRail();
+      if (compactQuery.matches && isDrawerOpen() && !els.docRail.contains(document.activeElement)) {
+        focusOpenedDrawer();
+      }
+    }
+    transition.finished.then(applyPendingRows, applyPendingRows);
+  }
 
   function railSearchText(text) {
     return text.normalize("NFKC").trim().toLowerCase();
@@ -1082,17 +1173,35 @@
   }
 
   // 描画は領域ごとに閉じ込める。失敗した領域だけがフォールバックになる
-  function renderRail() {
+  function renderRail({ immediate = false } = {}) {
+    if (!immediate && deferRailRender()) return;
+    railRenderPending = false;
+    els.docList.inert = false;
     return NT.ui.boundary("editor.rail", els.docList, renderRailContent, {
       onRetry: renderRail,
     });
+  }
+
+  function deferRailRender() {
+    if (!els.docList.querySelector(".doc-item") || (railIsVisible() && !railOpening)) return false;
+    if (railIsVisible() && els.docList.contains(document.activeElement)) {
+      els.docSearch.focus({ preventScroll: true });
+    }
+    railRenderPending = true;
+    els.docList.inert = true;
+    return true;
   }
 
   function renderRailContent() {
     // 描き直すと掴んでいた行がなくなるので、ドラッグは元の並びで止める
     railDrag.cancel();
     railDrag.prune(new Set(state.documents.flatMap((doc) => doc.tabs.map((tab) => tab.id))));
+    const visible = railWasVisible && railIsVisible();
     const query = railSearchText(els.docSearch.value);
+    const previous = visible ? readRailRows() : null;
+    if (previous) previous.query = renderedRailQuery;
+    const resume = railRowAnimations.size > 0;
+    cancelRailRowAnimations();
     const fragment = document.createDocumentFragment();
     const focused = railFocusWithin(els.docList);
 
@@ -1180,6 +1289,7 @@
 
     const empty = !fragment.firstChild;
     els.docList.replaceChildren(fragment);
+    renderedRailQuery = query;
     restoreRailFocus(els.docList, focused);
 
     if (empty) {
@@ -1193,6 +1303,7 @@
     } else {
       els.railEmpty.hidden = true;
     }
+    if (visible) animateRailOrder(previous, { resume });
   }
 
   function railFocusWithin(list) {
@@ -1256,7 +1367,9 @@
     restoreRailFocus(list, focused);
   }
 
-  function updateDocRow(doc, row = els.docList.querySelector(`[data-doc-id="${CSS.escape(doc.id)}"]`)) {
+  function updateDocRow(doc, row) {
+    if (!row && deferRailRender()) return;
+    row ??= els.docList.querySelector(`[data-doc-id="${CSS.escape(doc.id)}"]`);
     if (!row) return;
 
     row.querySelector(".doc-name").textContent = doc.title;
@@ -1269,7 +1382,19 @@
 
   function refreshRailAfterRename(doc) {
     if (railSearchText(els.docSearch.value)) renderRail();
-    else updateDocRow(doc);
+    else refreshRailAfterEdit(doc);
+  }
+
+  function refreshRailAfterEdit(doc) {
+    if (deferRailRender()) return;
+    const query = railSearchText(els.docSearch.value);
+    const ordered = sortedDocuments().filter((item) => railSearchResult(item, query).visible);
+    const rows = els.docList.children;
+    if (ordered.length !== rows.length || ordered.some((item, index) => rows[index].dataset.railDocId !== item.id)) {
+      renderRail();
+    } else {
+      updateDocRow(doc);
+    }
   }
 
   /* ---------- Tabs ---------- */
@@ -1495,6 +1620,7 @@
     }
     if (doc.id === state.activeDocumentId) tabSearch.refresh();
 
+    refreshRailAfterEdit(doc);
     scheduleSave();
   }
 
@@ -1528,11 +1654,14 @@
     renderRail();
     renderTabs();
     syncEditorToActiveTab({ focus: true, atEnd: true });
-    updateDocRow(doc);
+    refreshRailAfterEdit(doc);
     scheduleSave();
+
+    // 追加したらすぐ名前を付けてもらう。閉じたらエディタへ
+    openRenameDialog("tab", tab.id, { added: true });
   }
 
-  function renameTab(tabId, title) {
+  function renameTab(tabId, title, { focusEditor = false } = {}) {
     const found = findTabById(tabId);
     if (!found) return;
 
@@ -1547,7 +1676,9 @@
     scheduleSave();
 
     requestAnimationFrame(() => {
-      document.getElementById(`tab-${tabId}`)?.focus();
+      // タブの列から名前を変えたら、そのまま書き続けられるようエディタへ戻す
+      if (focusEditor && editor) editor.focus();
+      else document.getElementById(`tab-${tabId}`)?.focus();
     });
   }
 
@@ -1798,6 +1929,8 @@
       if (distance < 6) return;
 
       tabDrag.dragging = true;
+      tabDrag.grabX =
+        tabDrag.startX - tabDrag.item.getBoundingClientRect().left;
       tabDrag.item.classList.add("dragging");
       document.body.classList.add("tab-dragging");
     }
@@ -1808,27 +1941,90 @@
     updateTabDragScroll();
   }
 
-  // ドラッグ中のタブを、ポインタの位置に合わせて並べ替える
-  function placeDraggedTab(x) {
-    const items = [...els.tabs.querySelectorAll(".tab-item")].filter(
-      (item) => item !== tabDrag.item
-    );
-    const reference =
-      items.find((item) => {
-        const rect = item.getBoundingClientRect();
-        return x < rect.left + rect.width / 2;
-      }) ?? null;
+  const tabAnimations = new WeakMap();
 
-    if (reference) {
-      if (tabDrag.item.nextElementSibling !== reference) {
-        els.tabs.insertBefore(tabDrag.item, reference);
-      }
+  function tabMotion() {
+    const style = getComputedStyle(els.tabs);
+    return {
+      duration: parseFloat(
+        style.getPropertyValue("--md-sys-motion-duration-short4")
+      ),
+      easing: style
+        .getPropertyValue("--md-sys-motion-easing-emphasized-decelerate")
+        .trim(),
+    };
+  }
+
+  // 並びを変える前後の位置の差を、横に滑らせて見せる（FLIP）。
+  // update() で描き直しても、同じ tabId の要素どうしで動かす
+  function animateTabItems(update, { skip = null } = {}) {
+    const { duration, easing } = tabMotion();
+    const items = () =>
+      [...els.tabs.querySelectorAll(".tab-item")].filter(
+        (item) => item.dataset.tabId !== skip
+      );
+    if (!(duration > 0)) {
+      update();
       return;
     }
-
-    if (els.tabs.lastElementChild !== tabDrag.item) {
-      els.tabs.append(tabDrag.item);
+    const before = new Map(
+      items().map((item) => [
+        item.dataset.tabId,
+        item.getBoundingClientRect().left,
+      ])
+    );
+    for (const item of items()) tabAnimations.get(item)?.cancel();
+    update();
+    for (const item of items()) {
+      const offset = (before.get(item.dataset.tabId) ?? NaN) -
+        item.getBoundingClientRect().left;
+      if (!Number.isFinite(offset) || Math.abs(offset) < 1) continue;
+      tabAnimations.set(
+        item,
+        item.animate(
+          [{ translate: `${offset}px 0` }, { translate: "0 0" }],
+          { duration, easing }
+        )
+      );
     }
+  }
+
+  // ポインタの x を、タブの列の中身の座標（スクロールしても変わらない）にする
+  function tabContentX(x) {
+    const rect = els.tabs.getBoundingClientRect();
+    return x - rect.left - els.tabs.clientLeft + els.tabs.scrollLeft;
+  }
+
+  // ドラッグ中のタブを、ポインタの位置に合わせて並べ替え、ポインタに付いて動かす
+  function placeDraggedTab(x) {
+    const drag = tabDrag;
+    const contentX = tabContentX(x);
+    const items = [...els.tabs.querySelectorAll(".tab-item")].filter(
+      (item) => item !== drag.item
+    );
+    // 掴んだタブの中心で決める。ほかのタブは動いている途中でも、
+    // 動き終わった位置（offsetLeft）で比べる
+    const center = contentX - drag.grabX + drag.item.offsetWidth / 2;
+    const reference =
+      items.find((item) => center < item.offsetLeft + item.offsetWidth / 2) ??
+      null;
+
+    const moved = reference
+      ? drag.item.nextElementSibling !== reference
+      : els.tabs.lastElementChild !== drag.item;
+    if (moved) {
+      animateTabItems(
+        () => {
+          if (reference) els.tabs.insertBefore(drag.item, reference);
+          else els.tabs.append(drag.item);
+        },
+        { skip: drag.tabId }
+      );
+    }
+
+    const max = Math.max(0, els.tabs.scrollWidth - drag.item.offsetWidth);
+    const left = Math.min(max, Math.max(0, contentX - drag.grabX));
+    drag.item.style.translate = `${left - drag.item.offsetLeft}px 0`;
   }
 
   // タブの列の端（またはその外）までドラッグしたら、列を横にスクロールし続け、
@@ -1876,16 +2072,19 @@
       NT.reportError(error, { boundary: "editor.tabs", level: "debug" });
     }
 
-    drag.item.classList.remove("dragging");
     document.body.classList.remove("tab-dragging");
 
-    if (!drag.dragging) return;
+    if (!drag.dragging) {
+      drag.item.classList.remove("dragging");
+      return;
+    }
 
     suppressTabClick = true;
     setTimeout(() => {
       suppressTabClick = false;
     }, 0);
-    commitTabOrder(drag.tabId);
+    // 離した位置から、決まった位置へ滑らせて収める
+    animateTabItems(() => commitTabOrder(drag.tabId));
   }
 
   function handleTabPointerCancel(event) {
@@ -1894,7 +2093,6 @@
     const drag = tabDrag;
     tabDrag = null;
     cancelAnimationFrame(drag.scrollFrame);
-    drag.item.classList.remove("dragging");
     document.body.classList.remove("tab-dragging");
 
     try {
@@ -1904,7 +2102,8 @@
       NT.reportError(error, { boundary: "editor.tabs", level: "debug" });
     }
 
-    if (drag.dragging) renderTabs();
+    if (drag.dragging) animateTabItems(() => renderTabs());
+    else drag.item.classList.remove("dragging");
   }
 
   function commitTabOrder(tabId) {
@@ -2156,6 +2355,7 @@
       !compactQuery.matches && railCollapsed && Boolean(doc);
     els.app.dataset.rail = collapsed ? "closed" : "open";
     updateRailToggle();
+    updateRailOrderVisibility();
   }
 
   function setRailCollapsed(collapsed, { persist = true } = {}) {
@@ -2163,15 +2363,7 @@
     railCollapsed = collapsed;
 
     if (persist) {
-      try {
-        globalThis.localStorage?.setItem(
-          RAIL_PREF_KEY,
-          collapsed ? "1" : "0"
-        );
-      } catch (error) {
-        // 設定を保存できなくても表示は切り替える
-        NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
-      }
+      saveRailPreference(RAIL_PREF_KEY, collapsed);
     }
 
     // ボタンで開け閉めしたときだけ動かす（読み込み直したときは、閉じた状態で出す）
@@ -2183,31 +2375,59 @@
     }
   }
 
-  function openDrawer() {
+  function saveRailPreference(key, enabled) {
+    try {
+      globalThis.localStorage?.setItem(key, enabled ? "1" : "0");
+    } catch (error) {
+      // 設定を保存できなくても表示は切り替える
+      NT.reportError(error, { boundary: "editor.prefs", level: "warn" });
+    }
+  }
+
+  function openDrawer({ persist = true } = {}) {
     if (!compactQuery.matches || !getActiveDoc() || isDrawerOpen()) return;
 
+    if (persist) {
+      preferredDrawerOpen = true;
+      saveRailPreference(DRAWER_PREF_KEY, true);
+    }
     els.app.dataset.drawer = "open";
     els.workspace.inert = true;
     updateRailToggle();
+    updateRailOrderVisibility();
 
-    requestAnimationFrame(() => {
-      const activeRow = els.docList.querySelector(
-        '.doc-row[aria-current="true"]'
-      );
-      if (activeRow) {
-        activeRow.focus();
-      } else {
-        els.docSearch.focus();
-      }
-    });
+    requestAnimationFrame(focusOpenedDrawer);
   }
 
-  function closeDrawer({ restoreFocus = true } = {}) {
+  function focusOpenedDrawer() {
+    if (!compactQuery.matches || !isDrawerOpen()) return;
+    if (railRenderPending) {
+      if (!els.docRail.contains(document.activeElement)) els.docSearch.focus({ preventScroll: true });
+      return;
+    }
+    const activeRow = els.docList.querySelector('.doc-row[aria-current="true"]');
+    if (activeRow && !railRowAnimations.size) {
+      activeRow.focus();
+      return;
+    }
+    const rowBounds = activeRow?.getBoundingClientRect();
+    const listBounds = els.docList.getBoundingClientRect();
+    const visibleRow = rowBounds && rowBounds.top >= listBounds.top && rowBounds.bottom <= listBounds.bottom;
+    (visibleRow ? activeRow : els.docSearch).focus({ preventScroll: true });
+  }
+
+  // 画面移動などで一時的に閉じても、最後に選んだ開閉状態は保持する。
+  function closeDrawer({ restoreFocus = true, persist = restoreFocus } = {}) {
     if (!isDrawerOpen()) return;
 
+    if (persist) {
+      preferredDrawerOpen = false;
+      saveRailPreference(DRAWER_PREF_KEY, false);
+    }
     els.app.dataset.drawer = "closed";
     els.workspace.inert = false;
     updateRailToggle();
+    updateRailOrderVisibility();
 
     if (restoreFocus && compactQuery.matches && getActiveDoc()) {
       els.toggleRail.focus();
@@ -2253,7 +2473,7 @@
         {
           label: t("tab.rename"),
           iconName: "edit",
-          onSelect: () => openRenameDialog("tab", tab.id),
+          onSelect: () => openRenameDialog("tab", tab.id, { fromRail: vertical }),
         },
         {
           label: t(vertical ? "tab.moveUp" : "tab.moveLeft"),
@@ -2308,6 +2528,12 @@
   }
 
   function openMenu(anchor, items, label = t("menu.label")) {
+    // 開いているメニューの ⋮ をもう一度押したら、閉じたままにする
+    // （押した時点で handleMenuPointerDown が閉じている）
+    if (menuToggledOff === anchor) {
+      menuToggledOff = null;
+      return;
+    }
     closeMenu({ restoreFocus: false });
     menuReturnFocus = anchor;
     els.contextMenu.setAttribute("aria-label", label);
@@ -2392,7 +2618,18 @@
 
   function handleMenuPointerDown(event) {
     if (els.contextMenu.contains(event.target)) return;
-    closeMenu({ restoreFocus: event.target !== menuReturnFocus });
+    const onAnchor =
+      event.target instanceof Node && Boolean(menuReturnFocus?.contains(event.target));
+    if (onAnchor) {
+      // このあとの click で開き直さない。click が届かなくても次の click で外す
+      menuToggledOff = menuReturnFocus;
+      window.addEventListener(
+        "click",
+        () => setTimeout(() => { menuToggledOff = null; }, 0),
+        { once: true, capture: true }
+      );
+    }
+    closeMenu({ restoreFocus: !onAnchor });
   }
 
   function closeMenuOnViewportChange() {
@@ -2429,7 +2666,7 @@
 
   /* ---------- Dialogs ---------- */
 
-  function openRenameDialog(kind, id) {
+  function openRenameDialog(kind, id, { fromRail = false, added = false } = {}) {
     let currentTitle = "";
     let dialogTitle = "";
     let fieldLabel = "";
@@ -2449,7 +2686,7 @@
     }
 
     closeMenu({ restoreFocus: false });
-    pendingRename = { kind, id };
+    pendingRename = { kind, id, fromRail, added };
     els.renameTitle.textContent = dialogTitle;
     els.renameLabel.textContent = fieldLabel;
     els.renameInput.maxLength = kind === "document" ? 120 : 80;
@@ -2486,13 +2723,18 @@
     const title = els.renameInput.value.trim();
     if (els.renameDialog.returnValue === "ok" && title) {
       if (pending.kind === "tab") {
-        renameTab(pending.id, title);
+        renameTab(pending.id, title, { focusEditor: !pending.fromRail });
         return;
       }
       renameDocument(pending.id, title);
       return;
     }
 
+    // 追加したタブは、名前を変えずに閉じても書き始められるようエディタへ
+    if (pending.added && editor) {
+      requestAnimationFrame(() => editor?.focus());
+      return;
+    }
     focusRenameTarget(pending);
   }
 
@@ -3160,6 +3402,8 @@
     compactQuery.addEventListener("change", () => {
       if (!compactQuery.matches) {
         closeDrawer({ restoreFocus: false });
+      } else if (preferredDrawerOpen) {
+        openDrawer({ persist: false });
       } else if (
         getActiveDoc() &&
         els.docRail.contains(document.activeElement)
@@ -3476,6 +3720,7 @@
     bindStaticEvents();
     renderRail();
     renderWorkspace();
+    if (preferredDrawerOpen) openDrawer({ persist: false });
     applyView();
     startVaultSync();
 
@@ -3506,7 +3751,9 @@
       applyView();
 
       if (getActiveDoc()) {
-        requestAnimationFrame(() => editor?.focus());
+        requestAnimationFrame(() => {
+          if (!isDrawerOpen()) editor?.focus();
+        });
       }
     } catch (error) {
       NT.reportError(error, { boundary: "editor.monaco" });
