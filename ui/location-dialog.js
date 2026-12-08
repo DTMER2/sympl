@@ -8,6 +8,7 @@
  *   isReadOnly()           別の画面で編集中か
  *   isVaultUsable()        フォルダに保存しているか、ホストにつなげるか
  *   holdVaultWatch()       切り替え中に旧フォルダの変更通知で読み込み直さないようにする
+ *   releaseVaultWatch()    切り替えが終わった（失敗も含む）。止めていた読み込み直しを戻す
  *   prepareLocationSwitch()  今のノートをフォルダへ送る。送れなければ false
  *   adoptLocation(info)    新しい保存先を読み込んで画面へ反映する
  *   runInBackground, showSnackbar, showErrorSnackbar
@@ -216,6 +217,7 @@
         showLocationError(error);
       } finally {
         els.submit.disabled = false;
+        deps.releaseVaultWatch();
       }
     }
 

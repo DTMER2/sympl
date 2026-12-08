@@ -155,7 +155,10 @@
   let remotePending = false;
   let vaultLoadInProgress = false;
   let vaultReloadTimer = null;
-  let vaultWatchSuppressedUntil = 0;
+  // 保存先を切り替えているあいだは、変更の知らせで読み込み直さない。
+  // 切り替えるたびに数を進め、切り替えをまたいだ読み込みの結果を捨てる
+  let vaultLocationChanging = false;
+  let vaultLocationRevision = 0;
 
   // 面（タブ / サイドパネル）と書き込みロック
   let readOnlyMode = false;
@@ -553,6 +556,7 @@
     isReadOnly: () => readOnlyMode,
     isVaultUsable: () => vaultMode || vaultClient?.isAvailable?.(),
     holdVaultWatch,
+    releaseVaultWatch,
     prepareLocationSwitch,
     adoptLocation,
     runInBackground,
@@ -562,9 +566,16 @@
 
   // 切り替え中に旧 Vault の変更通知で読み込み直さない
   function holdVaultWatch() {
-    vaultWatchSuppressedUntil = Date.now() + 3000;
+    vaultLocationChanging = true;
+    vaultLocationRevision += 1;
     clearTimeout(vaultReloadTimer);
     vaultReloadTimer = null;
+  }
+
+  // 切り替えが終わった（失敗も含む）。そのあいだに来た知らせがあれば読み込み直す
+  function releaseVaultWatch() {
+    vaultLocationChanging = false;
+    if (remotePending) handleVaultChanged();
   }
 
   // 今のノートをフォルダへ送る。送れていない変更が残るなら false
@@ -606,9 +617,13 @@
   }
 
   /* 読み込んだ状態を画面へ反映する。保存先の切り替えと外部変更の
-   * 再読み込みで同じ処理を使う。 */
-  function adoptVaultState(next, hashes, docIds) {
+   * 再読み込みで同じ処理を使う。preserveTabs: 外部変更の読み込み直しでは、
+   * どのタブを開いていたかはこの画面のものを残す（フォルダの値は古いことがある） */
+  function adoptVaultState(next, hashes, docIds, { preserveTabs = false } = {}) {
     const previousDocId = state.activeDocumentId;
+    const previousTabs = preserveTabs
+      ? new Map(state.documents.map((doc) => [doc.id, doc.activeTabId]))
+      : null;
     const nextTabIds = new Set(
       next.documents.flatMap((doc) => doc.tabs.map((tab) => tab.id))
     );
@@ -620,6 +635,10 @@
     }
 
     for (const doc of next.documents) {
+      const previousTab = previousTabs?.get(doc.id);
+      if (previousTab && doc.tabs.some((tab) => tab.id === previousTab)) {
+        doc.activeTabId = previousTab;
+      }
       for (const tab of doc.tabs) {
         replaceModelValue(models.get(tab.id), tab.content);
       }
@@ -642,7 +661,6 @@
 
     revision += 1;
     savedRevision = revision;
-    remotePending = false;
     vaultDirty = false;
     renderRail();
     renderWorkspace();
@@ -667,11 +685,13 @@
   }
 
   // フォルダへの保存結果をノートに反映する。state と vaultHashes の更新は
-  // NT.vaultSync.applySaveResult が行い、ここではモデルと画面に反映する
-  function applyVaultSaveResult(result) {
+  // NT.vaultSync.applySaveResult が行い、ここではモデルと画面に反映する。
+  // submitted: 送ったときの内容。送ったあとに打った分を上書き・削除しない
+  function applyVaultSaveResult(result, submitted) {
     const effects = NT.vaultSync.applySaveResult(state, vaultHashes, result, {
       createId,
       now,
+      submitted,
     });
 
     const disposed = new Set(effects.disposedTabIds);
@@ -708,43 +728,53 @@
     return effects.changed;
   }
 
+  // 読み込み直してよいとき: フォルダに送っていない変更がなく、保存先の切り替え中でもない
+  function canReloadFromVault() {
+    return vaultMode && stateLoaded && !readOnlyMode && !vaultLocationChanging &&
+      !vaultLoadInProgress && !vaultDirty && !saveInFlight && revision === savedRevision;
+  }
+
   async function reloadFromVault() {
-    if (!vaultMode || vaultLoadInProgress || readOnlyMode) return;
+    if (!canReloadFromVault()) return;
 
     vaultLoadInProgress = true;
+    remotePending = false;
     const startRevision = revision;
+    const locationRevision = vaultLocationRevision;
     try {
       const loadedResult = await vaultClient.load();
+      // 待つあいだに保存先が変わっていたら、古いフォルダの内容は使わない
+      if (locationRevision !== vaultLocationRevision || readOnlyMode) return;
       if (!loadedResult.ok) throw loadedResult.error;
       const loaded = loadedResult.value;
       // 読み込みを待つ間に打たれた文字があれば、古い内容で上書きしない。
       // 次の保存で Vault 側と突き合わせてから、もう一度読み込む
-      if (revision !== startRevision || revision !== savedRevision || saveInFlight) {
+      if (revision !== startRevision || revision !== savedRevision || saveInFlight || vaultDirty) {
         remotePending = true;
         if (!saveTimer && !saveInFlight) scheduleSave();
         return;
       }
       const next = normalizeState(loaded?.state);
       vaultRoot = loaded?.root || vaultRoot;
-      adoptVaultState(next, loaded?.hashes || {}, loaded?.baseDocIds || []);
+      adoptVaultState(next, loaded?.hashes || {}, loaded?.baseDocIds || [], { preserveTabs: true });
       updateVaultStatus("vault");
     } catch (error) {
+      if (locationRevision !== vaultLocationRevision || readOnlyMode) return;
       NT.reportError(error, { boundary: "editor.vault", level: "warn" });
       updateVaultStatus("error");
     } finally {
       vaultLoadInProgress = false;
+      // 読み込みのあいだに来た知らせの分
+      if (remotePending) handleVaultChanged();
     }
   }
 
+  // フォルダの変更の知らせ。すぐ読み込み直せないときは remotePending に残し、
+  // 保存・切り替え・読み込みが終わったところでもう一度ここへ来る
   function handleVaultChanged() {
-    if (!vaultMode || readOnlyMode) return;
-    if (Date.now() < vaultWatchSuppressedUntil) return;
-
-    if (saveInFlight || revision !== savedRevision) {
-      // 保存のあとで読み込み直す。ぶつかったときだけ「競合コピー」で知らせる
-      remotePending = true;
-      return;
-    }
+    if (readOnlyMode) return;
+    remotePending = true;
+    if (!canReloadFromVault()) return;
 
     clearTimeout(vaultReloadTimer);
     vaultReloadTimer = setTimeout(() => {
@@ -886,19 +916,24 @@
   }
 
   async function saveToVault() {
+    // 送ったときの内容を控える。保存を待つあいだに打った分は、結果で上書きしない
+    const submitted = NT.vaultSync.submittedSnapshot(state, vaultHashes);
     // postMessage は呼び出した時点で直列化するので、state を直接渡せる
     const saveResult = await vaultClient.save(
       state,
-      { ...vaultHashes },
+      { ...submitted.hashes },
       [...vaultDocIds]
     );
     if (!saveResult.ok) throw saveResult.error;
     const result = saveResult.value;
     // エディタが知らないタブ（AI が追加したもの）の hash は base に
     // 含めない。含めると次の保存で「エディタが削除した」と誤判定される。
-    vaultHashes = NT.vaultSync.knownHashes(state, result?.hashes);
-    applyVaultSaveResult(result);
-    vaultDocIds = state.documents.map((doc) => doc.id);
+    // そういうタブがあれば、保存のあとで読み込み直して画面に出す
+    const saved = NT.vaultSync.savedHashes(state, result?.hashes, submitted);
+    vaultHashes = saved.hashes;
+    if (saved.unknown) remotePending = true;
+    applyVaultSaveResult(result, submitted);
+    vaultDocIds = submitted.docIds;
     vaultDirty = false;
     vaultRetryAttempt = 0;
     clearTimeout(vaultRetryTimer);
@@ -975,11 +1010,6 @@
           setSaveStatus("saving");
         }
       } while (saveRequested || revision !== savedRevision);
-
-      if (remotePending && revision === savedRevision) {
-        remotePending = false;
-        runInBackground(reloadFromVault(), "editor.vault");
-      }
     } catch (error) {
       saveRetryPaused = true;
       if (vaultClient?.isSuperseded?.(error)) {
@@ -1007,6 +1037,8 @@
       if (revision !== savedRevision && !saveBlocked && !saveRetryPaused) {
         scheduleSave();
       }
+      // 保存のあいだに来たフォルダの変更の知らせの分
+      if (remotePending) handleVaultChanged();
     }
   }
 
@@ -3342,14 +3374,15 @@
       });
       await editorLock.acquire();
     }
+    // 読み込みのあいだに来た変更の知らせも取りこぼさない（読み込み後に処理する）
+    vaultClient?.onChange(handleVaultChanged);
     state = await loadState();
     stateLoaded = true;
     applyInitialView();
 
     if (vaultMode) {
       updateVaultStatus(vaultReachableAtStart ? "vault" : "error");
-      vaultClient?.onChange(handleVaultChanged);
-      vaultWatchSuppressedUntil = Date.now() + 1500;
+      if (remotePending) handleVaultChanged();
       vaultClient?.onStatus(({ available, root }) => {
         if (!vaultMode) return;
         if (available) {

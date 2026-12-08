@@ -9,6 +9,8 @@ const {
   planStartup,
   retryDelay,
   knownHashes,
+  savedHashes,
+  submittedSnapshot,
   applySaveResult,
 } = require("../../lib/vault-sync.js");
 
@@ -233,4 +235,97 @@ test("applySaveResult: malformed results change nothing", () => {
   const fx = applySaveResult(state, {}, { updated: 1, conflicts: "a", removed: {}, removedDocuments: null }, deps());
   assert.deepEqual(fx, noEffects);
   assert.deepEqual(state, mkState());
+});
+
+/* ---------- edits made while a save was in flight ---------- */
+
+const sentFrom = (state, hashes = {}) => submittedSnapshot(state, hashes);
+
+test("submittedSnapshot: records each tab's content and title, the doc ids and a copy of the hashes", () => {
+  const hashes = { t1: "h1" };
+  const sent = submittedSnapshot(mkState(), hashes);
+  assert.deepEqual([...sent.tabs.keys()], ["t1", "t2", "t3"]);
+  assert.deepEqual(sent.tabs.get("t2"), { content: "b", title: "t2" });
+  assert.deepEqual(sent.docIds, ["d1", "d2"]);
+  hashes.t1 = "changed";
+  assert.deepEqual(sent.hashes, { t1: "h1" });
+});
+
+test("savedHashes: keeps sent tabs still on screen and flags tabs the folder added", () => {
+  const state = mkState();
+  const sent = sentFrom(state);
+  state.documents[0].tabs.splice(1, 1); // t2 deleted meanwhile
+  assert.deepEqual(savedHashes(state, { t1: "1", t2: "2", t3: "3" }, sent), {
+    hashes: { t1: "1", t3: "3" },
+    unknown: false,
+  });
+  assert.deepEqual(savedHashes(state, { t1: "1", ai: "x" }, sent), { hashes: { t1: "1" }, unknown: true });
+});
+
+test("applySaveResult: a tab edited after it was sent keeps the edit and its old hash", () => {
+  const state = mkState();
+  const sent = sentFrom(state, { t1: "old" });
+  state.documents[0].tabs[0].content = "typed meanwhile";
+  const hashes = { t1: "new" };
+  const fx = applySaveResult(state, hashes, { updated: [{ tabId: "t1", content: "a", hash: "new" }] }, { ...deps(), submitted: sent });
+  assert.equal(state.documents[0].tabs[0].content, "typed meanwhile");
+  assert.deepEqual(hashes, { t1: "old" });
+  assert.deepEqual(fx, noEffects);
+
+  const fresh = mkState();
+  const unsent = sentFrom(fresh);
+  fresh.documents[0].tabs[0].content = "typed";
+  const noBase = { t1: "new" };
+  applySaveResult(fresh, noBase, { updated: [{ tabId: "t1", content: "a", hash: "new" }] }, { ...deps(), submitted: unsent });
+  assert.deepEqual(noBase, {});
+});
+
+test("applySaveResult: a removed tab edited after it was sent stays as a conflict copy", () => {
+  const state = mkState();
+  const sent = sentFrom(state);
+  state.documents[0].tabs[0].content = "typed meanwhile";
+  const hashes = { t1: "h1", t2: "h2" };
+  const fx = applySaveResult(state, hashes, { removed: ["t1"] }, { ...deps(), submitted: sent });
+  const doc = state.documents[0];
+  assert.deepEqual(doc.tabs.map((t) => t.id), ["tab-new1", "t2"]);
+  assert.equal(doc.tabs[0].content, "typed meanwhile");
+  assert.equal(doc.tabs[0].title, "t1（競合コピー）");
+  assert.equal(doc.activeTabId, "tab-new1");
+  assert.deepEqual(hashes, { t2: "h2" });
+  assert.deepEqual(fx, { changed: true, conflictCount: 1, contentChanged: [], disposedTabIds: ["t1"] });
+});
+
+test("applySaveResult: a removed tab renamed after it was sent also stays as a copy", () => {
+  const state = mkState();
+  const sent = sentFrom(state);
+  state.documents[0].tabs[1].title = "renamed";
+  applySaveResult(state, {}, { removed: ["t2"] }, { ...deps(), submitted: sent });
+  assert.deepEqual(state.documents[0].tabs.map((t) => t.title), ["t1", "renamed（競合コピー）"]);
+});
+
+test("applySaveResult: a removed tab that was not sent is left alone", () => {
+  const state = mkState();
+  const sent = sentFrom(state);
+  state.documents[0].tabs.push(mkTab("t9", "new"));
+  const fx = applySaveResult(state, {}, { removed: ["t9"] }, { ...deps(), submitted: sent });
+  assert.deepEqual(state.documents[0].tabs.map((t) => t.id), ["t1", "t2", "t9"]);
+  assert.deepEqual(fx, noEffects);
+});
+
+test("applySaveResult: an unchanged removed tab is still removed when submitted is given", () => {
+  const state = mkState();
+  const fx = applySaveResult(state, {}, { removed: ["t2"] }, { ...deps(), submitted: sentFrom(state) });
+  assert.deepEqual(state.documents[0].tabs.map((t) => t.id), ["t1"]);
+  assert.deepEqual(fx.disposedTabIds, ["t2"]);
+});
+
+test("applySaveResult: a removed document that got a new tab meanwhile is kept", () => {
+  const state = mkState();
+  const sent = sentFrom(state);
+  state.documents[1].tabs.push(mkTab("t9", "new"));
+  const fx = applySaveResult(state, {}, { removedDocuments: ["d2"] }, { ...deps(), submitted: sent });
+  assert.deepEqual(state.documents.map((d) => d.id), ["d1", "d2"]);
+  assert.deepEqual(fx, noEffects);
+  applySaveResult(state, {}, { removedDocuments: ["d1"] }, { ...deps(), submitted: sent });
+  assert.deepEqual(state.documents.map((d) => d.id), ["d2"]);
 });
