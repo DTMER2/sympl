@@ -178,6 +178,13 @@
     vault: { status: vaultConnectionStatus, check: checkVaultConnection },
   });
 
+  // ドロワーのタブのドラッグと複数選択（ui/rail-drag.js）
+  const railDrag = NT.railDrag.create({
+    list: els.docList,
+    isBlocked: () => readOnlyMode || saveBlocked,
+    moveTabs: (tabIds, docId, beforeTabId) => moveRailTabs(tabIds, docId, beforeTabId),
+  });
+
   const tabSearch = NT.tabSearch.create({
     getActiveDoc: () => getActiveDoc(),
     getActiveTab: () => getActiveTab(),
@@ -1082,6 +1089,9 @@
   }
 
   function renderRailContent() {
+    // 描き直すと掴んでいた行がなくなるので、ドラッグは元の並びで止める
+    railDrag.cancel();
+    railDrag.prune(new Set(state.documents.flatMap((doc) => doc.tabs.map((tab) => tab.id))));
     const query = railSearchText(els.docSearch.value);
     const fragment = document.createDocumentFragment();
     const focused = railFocusWithin(els.docList);
@@ -1091,6 +1101,7 @@
       if (!result.visible) continue;
       const item = document.createElement("li");
       item.className = "doc-item";
+      item.dataset.railDocId = doc.id;
 
       const heading = document.createElement("div");
       heading.className = "doc-item-heading";
@@ -1201,6 +1212,8 @@
     const { tabs } = railSearchResult(doc, railSearchText(els.docSearch.value));
     for (const tab of tabs) {
       const item = document.createElement("li");
+      item.className = "doc-tab-item";
+      item.dataset.tabId = tab.id;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "doc-row doc-tab-row";
@@ -1213,8 +1226,30 @@
       name.className = "doc-name";
       name.textContent = tab.title;
       button.append(icon("note"), name);
-      button.addEventListener("click", () => openDocument(doc.id, tab.id));
-      item.append(button);
+      // Shift / ⌘ / Ctrl を押してのクリックは選択（ui/rail-drag.js）、ただのクリックは開く
+      button.addEventListener("click", (event) => {
+        if (railDrag.handleClick(event, tab.id)) return;
+        openDocument(doc.id, tab.id);
+      });
+      button.addEventListener("keydown", (event) => railDrag.handleKeydown(event, tab.id));
+      railDrag.decorate(item, button, tab.id);
+
+      // ドキュメントの行と同じ位置に ⋮。上のタブ列の ⋮ と同じ操作を、縦の並びで出す
+      const menuButton = document.createElement("button");
+      menuButton.type = "button";
+      menuButton.className = "icon-btn doc-tab-menu";
+      menuButton.dataset.railFocus = `rail-tab-menu-${doc.id}-${tab.id}`;
+      menuButton.setAttribute("aria-haspopup", "menu");
+      menuButton.setAttribute("aria-expanded", "false");
+      menuButton.setAttribute("aria-label", t("tab.actionsFor", { title: tab.title }));
+      menuButton.title = t("tab.actions");
+      menuButton.append(icon("more"));
+      menuButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openTabMenu(tab.id, menuButton, { vertical: true });
+      });
+
+      item.append(button, menuButton);
       fragment.append(item);
     }
     list.replaceChildren(fragment);
@@ -1516,8 +1551,8 @@
     });
   }
 
-  function moveTab(tabId, delta) {
-    const doc = getActiveDoc();
+  function moveTab(tabId, delta, { focusRail = false } = {}) {
+    const doc = findTabById(tabId)?.doc;
     if (!doc) return;
 
     const index = doc.tabs.findIndex((tab) => tab.id === tabId);
@@ -1532,9 +1567,37 @@
     revision += 1;
 
     renderTabs();
+    renderRail();
     scheduleSave();
     requestAnimationFrame(() => {
-      document.getElementById(`tab-${tabId}`)?.focus();
+      const focusTarget = focusRail
+        ? els.docList.querySelector(`.doc-tab-item[data-tab-id="${CSS.escape(tabId)}"] .doc-tab-menu`)
+        : document.getElementById(`tab-${tabId}`);
+      focusTarget?.focus();
+    });
+  }
+
+  // ドロワーでドラッグしたタブを移す（ui/rail-drag.js から）。どこへ入れるかは
+  // lib/tab-move.js。開いていたタブがほかのドキュメントへ移ったら、エディタは
+  // 元のドキュメントに残ったタブに切り替わる
+  function moveRailTabs(tabIds, docId, beforeTabId) {
+    if (readOnlyMode || saveBlocked) return;
+    captureActiveContent();
+    saveCurrentViewState();
+    const result = NT.tabMove.moveTabs(state, tabIds, docId, beforeTabId, {
+      createTab: (doc) => createTab(nextTabNumber(doc)),
+      now,
+    });
+    if (!result.changed) return;
+    revision += 1;
+    renderRail();
+    renderWorkspace();
+    applyView();
+    scheduleSave();
+    requestAnimationFrame(() => {
+      els.docList
+        .querySelector(`.doc-tab-item[data-tab-id="${CSS.escape(result.movedIds[0])}"] .doc-tab-row`)
+        ?.focus({ preventScroll: true, focusVisible: false });
     });
   }
 
@@ -1913,6 +1976,7 @@
     // 読み込みに失敗した状態で作ると、保存済みのデータを上書きしかねない
     if (loadError !== null) return;
     saveCurrentViewState();
+    railDrag.clear();
 
     const doc = createDocument();
     state.documents.unshift(doc);
@@ -2177,12 +2241,11 @@
 
   /* ---------- Menus ---------- */
 
-  function openTabMenu(tabId, anchor) {
-    const doc = getActiveDoc();
-    if (!doc) return;
-
-    const tab = doc.tabs.find((candidate) => candidate.id === tabId);
-    if (!tab) return;
+  // vertical: ドロワーのタブの ⋮。並びが縦なので「上へ・下へ移動」と書く
+  function openTabMenu(tabId, anchor, { vertical = false } = {}) {
+    const found = findTabById(tabId);
+    if (!found) return;
+    const { doc, tab } = found;
 
     openMenu(
       anchor,
@@ -2193,18 +2256,20 @@
           onSelect: () => openRenameDialog("tab", tab.id),
         },
         {
-          label: t("tab.moveLeft"),
+          label: t(vertical ? "tab.moveUp" : "tab.moveLeft"),
           iconName: "back",
+          iconClass: vertical ? "menu-icon-vertical" : "",
           disabled: doc.tabs.findIndex((candidate) => candidate.id === tab.id) === 0,
-          onSelect: () => moveTab(tab.id, -1),
+          onSelect: () => moveTab(tab.id, -1, { focusRail: vertical }),
         },
         {
-          label: t("tab.moveRight"),
+          label: t(vertical ? "tab.moveDown" : "tab.moveRight"),
           iconName: "forward",
+          iconClass: vertical ? "menu-icon-vertical" : "",
           disabled:
             doc.tabs.findIndex((candidate) => candidate.id === tab.id) ===
             doc.tabs.length - 1,
-          onSelect: () => moveTab(tab.id, 1),
+          onSelect: () => moveTab(tab.id, 1, { focusRail: vertical }),
         },
         {
           label: t("tab.delete"),
@@ -2260,7 +2325,7 @@
         if (item.title) button.title = item.title;
       }
 
-      button.append(icon(item.iconName ?? "note"));
+      button.append(icon(item.iconName ?? "note", item.iconClass ? `icon ${item.iconClass}` : "icon"));
       const label = document.createElement("span");
       label.textContent = item.label;
       button.append(label);
@@ -2932,8 +2997,13 @@
     });
 
     tabSearch.bindEvents();
+    railDrag.bindEvents();
 
-    els.docSearch.addEventListener("input", renderRail);
+    // 検索で見えなくなったタブを選んだまま運ばないよう、選択は外す
+    els.docSearch.addEventListener("input", () => {
+      railDrag.clear();
+      renderRail();
+    });
     NT.searchClear.attach(els.docSearch, document.getElementById("doc-search-clear"));
     NT.searchClear.attach(document.getElementById("tab-search-input"), document.getElementById("tab-search-clear"));
     els.docSearch.addEventListener("keydown", (event) => {

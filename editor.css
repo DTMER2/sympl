@@ -455,7 +455,6 @@ button {
 }
 
 .doc-tab-row[aria-current] {
-  background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
 
@@ -491,6 +490,10 @@ button {
 }
 
 .doc-children {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   min-height: 0;
   margin: 0 0 0 var(--space-14);
   padding: 0 0 0 var(--space-1);
@@ -499,16 +502,62 @@ button {
   list-style: none;
 }
 
-.doc-children > li:first-child {
-  padding-top: var(--space-1);
+/* 上下の余白は行に持たせる（閉じた枝は高さ 0 まで縮むので、ul には付けない） */
+.doc-children > li {
+  flex: none;
 }
 
-.doc-children > li + li {
+.doc-children > li:first-child {
   margin-top: var(--space-1);
 }
 
 .doc-children > li:last-child {
-  padding-bottom: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+
+/* タブの行: 名前のボタンと ⋮。開いているタブは行全体（⋮ の列も）を塗る */
+.doc-tab-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: var(--md-sys-shape-corner-full);
+  transition: background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
+}
+
+.doc-tab-item > button::after {
+  display: none;
+}
+
+.doc-tab-item:hover,
+.doc-tab-item:has(button:active) {
+  background-color: var(--md-sys-color-surface-container-high);
+}
+
+.doc-tab-item:has(.doc-tab-row[aria-current]) {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.doc-tab-item:has(.doc-tab-row[aria-current]):hover,
+.doc-tab-item:has(.doc-tab-row[aria-current]):has(button:active) {
+  background-color: color-mix(
+    in srgb,
+    var(--md-sys-color-on-secondary-container) var(--md-sys-state-hover-opacity),
+    var(--md-sys-color-secondary-container)
+  );
+}
+
+.doc-tab-item:has(.doc-tab-row[aria-current]) .doc-tab-menu {
+  color: inherit;
+}
+
+/* 複数選択したタブ（ui/rail-drag.js）。開いているタブの塗りは残し、枠で示す */
+.doc-tab-item[data-selected="true"] {
+  box-shadow: inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-primary);
+}
+
+.doc-tab-item[data-selected="true"]:not(:has(.doc-tab-row[aria-current])) {
+  background-color: var(--md-sys-color-surface-container-highest);
 }
 
 .doc-tab-row {
@@ -516,8 +565,73 @@ button {
   min-height: var(--space-9);
 }
 
-.doc-tab-row:focus-visible {
+.doc-tab-row:focus-visible,
+.doc-tab-menu:focus-visible {
   outline-offset: var(--md-sys-state-focus-indicator-inner-offset);
+}
+
+.doc-tab-menu {
+  width: var(--space-8);
+  height: var(--space-9);
+}
+
+/* ドラッグ中（ui/rail-drag.js）。運ぶ行は一覧から抜き、落とす位置に空きを開ける */
+.doc-tab-item.dragging {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rail-drop-gap {
+  flex: none;
+}
+
+.rail-ghost-target {
+  opacity: 0;
+}
+
+/* ポインターに付いて動く行の複製。コンパクト幅のドロワー（z-index 40）より手前 */
+.rail-drag-ghost {
+  position: fixed;
+  z-index: 50;
+  margin: 0;
+  list-style: none;
+  pointer-events: none;
+  opacity: 0.96;
+  background-color: var(--md-sys-color-surface-container-highest);
+  box-shadow:
+    inset 0 0 0 var(--md-sys-size-hairline) var(--md-sys-color-primary),
+    var(--md-sys-elevation-2);
+}
+
+/* 複数のタブを運ぶときは、数を右上に出す */
+.rail-drag-ghost[data-count]::before {
+  position: absolute;
+  top: calc(-1 * var(--space-2));
+  right: calc(-1 * var(--space-1));
+  min-width: var(--space-5);
+  padding: 0 var(--space-1);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-size: var(--md-sys-typescale-label-small-size);
+  line-height: var(--space-5);
+  text-align: center;
+  content: attr(data-count);
+}
+
+body.rail-tab-dragging,
+body.rail-tab-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.rail-tab-dragging .doc-list {
+  overflow-anchor: none;
+}
+
+.menu-icon-vertical {
+  rotate: 90deg;
 }
 
 .doc-name {
