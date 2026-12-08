@@ -8,17 +8,19 @@
  * Monaco is created later than the search, so the editor calls
  * attachEditor() from createEditor.
  *
- * A jump (Enter or a click on a result) keeps the panel open when the match
- * can be shown below it. Esc, ⌘F, an outside click, or its button closes it.
- * Keys in the search box: ↑↓ focus a result. Jumps from the input
- * start "choosing a result" (data-browsing on the form, no text cursor
- * shown). While choosing, ← → change the tab of results and jump to its first
- * match. Typing, Backspace, a click in the box or leaving it goes back to the
- * text. In the result list, ↑↓ move the selection and Enter jumps to it.
+ * Choosing a result in the panel (↑↓ in the list, ← → to another tab of
+ * results) also moves the editor behind it to that match, with the panel left
+ * open. Deciding on a match (Enter in the box or on a result, a click on a
+ * result) jumps there and closes the panel. Esc, ⌘F, an outside click, or its
+ * button also closes it. Keys in the search box: ↑↓ focus a result. While
+ * choosing from the box (data-browsing on the form, no text cursor shown),
+ * ← → change the tab of results and jump to its first match. Typing,
+ * Backspace, a click in the box or leaving it goes back to the text.
  * ⌘F opens the search, and closes it (back to the editor) when pressed in it.
  *
  * The result panel overlays the editor without changing its scroll position.
- * On a jump, reveal the match below the panel when the scroll range allows it.
+ * A jump made while the panel is open puts the match line right below the
+ * panel, and it stays there when the panel closes.
  *
  * NT.tabSearch.create(deps) returns { setOpen, refresh, renderHighlights,
  * attachEditor, bindEvents, handleFindShortcut }.
@@ -477,10 +479,15 @@
       }
     }
 
+    // 結果の行を選ぶ。背後のエディタもその一致へ動かし、一覧は開いたまま
     function focusResult(index) {
-      tabSearchIndex = index;
-      tabSearchPanelOpen = true;
-      renderTabSearchCount();
+      if (deps.getEditor()) {
+        selectTabSearchMatch(index, { keepPanelOpen: true, keepFocus: true });
+      } else {
+        tabSearchIndex = index;
+        tabSearchPanelOpen = true;
+        renderTabSearchCount();
+      }
       const result = els.tabSearchResults.querySelector('[aria-current="true"]');
       result?.focus({ preventScroll: true });
     }
@@ -509,21 +516,26 @@
       }
     }
 
-    function stepBrowse(direction) {
+    // decide: 検索欄の Enter。一致へ飛んで一覧を閉じる（決定）
+    function stepBrowse(direction, { decide = false } = {}) {
       if (!deps.getEditor()) return;
       refreshTabSearch();
       const total = tabSearchMatches.length;
       if (!total) return;
       const index = logic.stepIndex(tabSearchIndex, total, direction);
       // Enter と前後のボタンは、閉じた一覧を開かない
-      if (tabSearchPanelOpen) browseTo(index);
+      if (tabSearchPanelOpen && !decide) browseTo(index);
       else selectTabSearchMatch(index);
     }
 
-    function selectTabSearchMatch(index, { keepPanelOpen = false } = {}) {
+    // keepPanelOpen: 一覧を開いたままにする（閉じれば決定）。
+    // keepFocus: 結果の行のフォーカスを動かさない（一覧の中で選んでいるとき）
+    function selectTabSearchMatch(index, { keepPanelOpen = false, keepFocus = false } = {}) {
       const match = tabSearchMatches[index];
       const editor = deps.getEditor();
       if (!editor || !match) return;
+      // 一覧を閉じる前の高さ。閉じても一致は一覧のすぐ下だった位置に残す
+      const covered = coveredHeight();
       const { tabId } = match;
       if (deps.getActiveTab()?.id !== tabId) deps.setActiveTab(tabId, { focus: false });
       const range = tabSearchRange(match);
@@ -531,11 +543,11 @@
       tabSearchIndex = index;
       tabSearchResultTabId = tabId;
       resumeResultNavigation = true;
-      if (els.tabSearchPanel.contains(document.activeElement)) els.tabSearchInput.focus();
+      if (!keepFocus && els.tabSearchPanel.contains(document.activeElement)) els.tabSearchInput.focus();
       tabSearchPanelOpen = keepPanelOpen;
       if (!keepPanelOpen) setBrowsing(false);
       renderTabSearchCount();
-      revealBelowPanel(range);
+      revealBelowPanel(range, covered);
     }
 
     // 一覧がエディタの上端から隠している高さ（一覧を閉じていれば 0）
@@ -547,26 +559,21 @@
       return Math.max(0, Math.round(els.tabSearchPanel.getBoundingClientRect().bottom - top));
     }
 
-    // 一致を、一覧に隠れていない部分の中ほどに出す
-    function revealBelowPanel(range) {
+    // 一致の行を、一覧のすぐ下に出す（covered: 一覧が隠している高さ）。一覧を開いて
+    // いなければ中ほどに出す。ファイルの先頭近くで一覧の下まで下げられない行は、
+    // 本文の上に空白を足さず、スクロールを先頭にとどめる
+    function revealBelowPanel(range, covered = coveredHeight()) {
       const editor = deps.getEditor();
-      const covered = coveredHeight();
-      if (!covered) {
-        editor.revealRangeInCenter(range);
-        return;
-      }
       const { height } = editor.getLayoutInfo();
       const lineHeight = editor.getOption(deps.getMonaco().editor.EditorOption.lineHeight);
-      const lineTop = editor.getTopForLineNumber(range.startLineNumber);
-      if (lineTop < covered || covered + lineHeight > height) {
-        setTabSearchPanelOpen(false);
+      if (!covered || covered + lineHeight > height) {
         editor.revealRangeInCenter(range);
         return;
       }
       // 横方向（長い行）は Monaco に任せ、縦だけ一覧の下に合わせる
       editor.revealRangeInCenterIfOutsideViewport(range, 1);
-      const middle = covered + (height - covered) / 2;
-      editor.setScrollTop(Math.max(0, lineTop + lineHeight / 2 - middle));
+      const lineTop = editor.getTopForLineNumber(range.startLineNumber);
+      editor.setScrollTop(Math.max(0, lineTop - covered));
     }
 
     function setTabSearchPanelOpen(open, { focusTab = false } = {}) {
@@ -667,11 +674,12 @@
         const direction = event.key === "ArrowLeft" || event.key === "Home" ? -1 : 1;
         selectTabSearchResultTab(positions[event.key], { focus: true, direction });
       });
+      // 結果のクリック・Enter は決定。一致へ飛んで一覧を閉じる
       els.tabSearchResults.addEventListener("click", (event) => {
         const target = event.target;
         if (!(target instanceof Element)) return;
         const result = target.closest("button[data-result-index]");
-        if (result) browseTo(Number(result.dataset.resultIndex));
+        if (result) selectTabSearchMatch(Number(result.dataset.resultIndex));
       });
       els.tabSearchResults.addEventListener("wheel", stopResultScroll, { passive: true });
       els.tabSearchResults.addEventListener("pointerdown", stopResultScroll);
@@ -689,7 +697,7 @@
           setTabSearchOpen(false);
         } else if (event.key === "Enter" && onInput) {
           event.preventDefault();
-          stepBrowse(event.shiftKey ? -1 : 1);
+          stepBrowse(event.shiftKey ? -1 : 1, { decide: true });
         } else if (event.key === "ArrowUp" && onResultTab && plain && !canResume) {
           event.preventDefault();
           resumeResultNavigation = false;
