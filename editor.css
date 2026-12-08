@@ -582,6 +582,11 @@ button {
   margin-left: auto;
 }
 
+/* .rail-action の display: flex が hidden 属性に勝つので、明示して隠す */
+.edit-mode-toggle[hidden] {
+  display: none;
+}
+
 .vault-status {
   display: flex;
   align-items: center;

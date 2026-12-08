@@ -1324,8 +1324,8 @@
 
     if (doc.activeTabId !== tab.id) {
       saveCurrentViewState();
+      // 切り替えは編集ではないので updatedAt（一覧の並び順）は変えない
       doc.activeTabId = tab.id;
-      doc.updatedAt = now();
       revision += 1;
       scheduleSave();
     }
@@ -1860,10 +1860,8 @@
     if (state.activeDocumentId !== docId || tabChanged) {
       saveCurrentViewState();
       state.activeDocumentId = docId;
-      if (tabChanged) {
-        doc.activeTabId = tab.id;
-        doc.updatedAt = now();
-      }
+      // 切り替えは編集ではないので updatedAt（一覧の並び順）は変えない
+      if (tabChanged) doc.activeTabId = tab.id;
       ensureActiveTab(doc);
       revision += 1;
       scheduleSave();
