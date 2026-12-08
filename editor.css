@@ -986,6 +986,11 @@ body.rail-tab-dragging * {
   animation: tab-search-panel-enter var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
 }
 
+/* The result list fades out in its own bottom padding, so the panel adds none. */
+.tab-search-panel:has(> .tab-search-result-pane:not([hidden])) {
+  padding-block-end: 0;
+}
+
 @keyframes tab-search-panel-enter {
   from { opacity: 0; transform: translateY(calc(-1 * var(--space-1))); }
   to { opacity: 1; transform: translateY(0); }
@@ -1116,11 +1121,12 @@ body.rail-tab-dragging * {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  /* The list ends at the panel's own padding, so only the top edge fades. */
   mask-image: linear-gradient(
     to bottom,
     transparent,
-    black var(--tab-search-panel-padding)
+    black var(--tab-search-panel-padding),
+    black calc(100% - var(--tab-search-panel-padding)),
+    transparent
   );
 }
 
@@ -1135,7 +1141,7 @@ body.rail-tab-dragging * {
   row-gap: var(--space-1);
   min-height: 0;
   margin: 0;
-  padding-block: var(--tab-search-panel-padding) 0;
+  padding-block: var(--tab-search-panel-padding);
   border-radius: var(--tab-search-panel-inner-radius);
   overflow: auto;
   overscroll-behavior: contain;
