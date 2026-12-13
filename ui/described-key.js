@@ -37,15 +37,15 @@
       range: new monaco.Range(lineNumber, start + 1, lineNumber, end + 1),
       options: {
         inlineClassName: className,
-        // the classes change the width of the text (weight, hidden quotes),
-        // so Monaco must measure these lines from the DOM
+        // The classes change letter widths (bold, hidden quotes), so let
+        // Monaco measure this line from the DOM.
         inlineClassNameAffectsLetterSpacing: true,
         stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
       },
     };
   }
 
-  /** The decorations for a described key on a line not being edited. */
+  /** Decorations for a described key on a line that is not being edited. */
   function keyDecorations(monaco, { lineNumber, parts }) {
     return [
       inline(monaco, lineNumber, parts.open, "nt-dk-hidden"),
@@ -55,7 +55,7 @@
     ];
   }
 
-  /** The described keys of a model: [{ lineNumber, parts }]. */
+  /** Described keys in the model: [{ lineNumber, parts }]. */
   function findKeys(model) {
     const keys = [];
     const count = model.getLineCount();
@@ -72,19 +72,19 @@
 
   /** Call once after monaco.editor.create. */
   function install(editor, monaco) {
-    // Per model (one per note tab): the keys found at a version, and the
-    // decorations set: { version, keys, ids, classes }
+    // Per model (per note tab): the keys found at a version and the
+    // decorations inserted: { version, keys, ids, classes }
     const states = new WeakMap();
 
-    // Lines with a cursor or inside / at either end of a selection
+    // Lines with a cursor and the lines inside or at the edges of a selection
     const editingLines = () =>
       (editor.getSelections() ?? []).map((s) => [s.startLineNumber, s.endLineNumber]);
     const isEditing = (lineNumber) =>
       editingLines().some(([from, to]) => lineNumber >= from && lineNumber <= to);
 
-    // While a mouse button is held, the lines whose quotes were hidden when it
-    // went down stay hidden, so the text does not move under a drag
-    let held = null; // Set of line numbers, or null
+    // While the mouse button is held, keep the quotes hidden on lines that had
+    // them hidden when pressed, so text does not move during a drag
+    let held = null; // Set of line numbers, or null when not pressed
 
     const apply = () => {
       try {
@@ -105,8 +105,8 @@
               !editing.some(([from, to]) => k.lineNumber >= from && k.lineNumber <= to)
           )
           .flatMap((k) => keyDecorations(monaco, k));
-        // Monaco moves decorations along with edits, and most cursor moves
-        // do not enter or leave a described key: then there is nothing to set
+        // Monaco moves decorations along with the edits. Most cursor moves do
+        // not enter or leave a described key, so there is nothing to reinsert
         const now = state.ids.map((id, i) => key(model.getDecorationRange(id), state.classes[i]));
         const next = found.map(({ range, options }) => key(range, options.inlineClassName));
         if (now.join() === next.join()) return;
@@ -117,8 +117,8 @@
       }
     };
 
-    // Setting decorations can move the cursor state and so call update again
-    // from inside deltaDecorations, which Monaco refuses: run it after instead
+    // Inserting decorations moves the cursor state, which calls update again
+    // from inside deltaDecorations. Monaco refuses that, so run it afterwards
     let running = false;
     let again = false;
     const update = () => {
@@ -151,17 +151,17 @@
       update();
     };
 
-    // A click on a line whose quotes are hidden, noted on the way down
+    // Note a click on a line with hidden quotes at press time
     // (capture, so before Monaco moves the cursor): { kind, lineNumber, ... }.
-    // Monaco acts on mousedown; pointerdown comes first and is noted the same.
+    // Monaco moves on mousedown. pointerdown comes first, so note both the same way.
     let click = null;
-    // The last plain click on such a line, for a double or triple click
-    // after it: { lineNumber, column, time }
+    // The previous plain click on that line, for a double or triple click after it:
+    // { lineNumber, column, time }
     let lastClick = null;
     const MULTI_CLICK_MS = 1000;
 
-    // After Monaco has handled the second or third press (its own listener
-    // runs after this capture one): the word or the line at the first click
+    // After Monaco has handled the second or third press (Monaco's listener
+    // runs after this capture): select the word or line of the first click
     const fixMultiClick = (count, lineNumber) => {
       const last = lastClick;
       if (!last || last.lineNumber !== lineNumber || Date.now() - last.time > MULTI_CLICK_MS) return;
@@ -221,21 +221,20 @@
         report(error);
       }
     };
-    // The element the editor was created in: the editor's own node only
-    // exists once a model is set
+    // The element the editor was created in. The editor's own node does not exist until a model is set
     const host = editor.getContainerDomNode();
     for (const type of ["pointerdown", "mousedown"]) host?.addEventListener(type, noteClick, true);
-    // Let go: after Monaco has seen the mouseup. Also when the pointer is
-    // cancelled, leaves the page or the window loses focus, so a line never
+    // Release: after Monaco has seen mouseup. Also release when the pointer is
+    // cancelled, leaves the page, or the window loses focus, so a line never
     // stays hidden under the cursor.
     const win = host?.ownerDocument?.defaultView ?? root;
     const releaseSoon = () => setTimeout(release, 0);
     for (const type of ["pointerup", "mouseup"]) win.addEventListener(type, releaseSoon, true);
     win.addEventListener("pointercancel", release, true);
-    // the window's own blur (an element's blur does not reach here)
+    // The window's own blur (element blur does not reach here)
     win.addEventListener("blur", (event) => event.target === win && release());
     win.document?.documentElement?.addEventListener("mouseleave", release);
-    // keys while held (rare): show the line being edited right away
+    // A key while pressed (rare): show the edited line right away
     host?.addEventListener("keydown", release, true);
 
     const fixClick = (event) => {
@@ -255,7 +254,7 @@
         noted.headX
       );
       if (noted.kind === "shift") {
-        // only the end the click sets; the anchor stays
+        // Only change the end set by the click. Keep the anchor as it is
         if (column === null) return;
         editor.setSelection(
           new monaco.Selection(
@@ -273,8 +272,7 @@
       lastClick = { lineNumber, column: column ?? selection.positionColumn, time: Date.now() };
     };
 
-    // All of these come before Monaco draws the change, so a line never shows
-    // the wrong state
+    // All of these come before Monaco draws the change, so a line never looks wrong
     editor.onDidChangeModel(update);
     editor.onDidChangeModelContent(update);
     editor.onDidChangeCursorSelection((event) => {

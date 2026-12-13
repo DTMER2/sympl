@@ -10,7 +10,7 @@ const STORE_PATH = path.join(__dirname, "..", "..", "lib", "notes-store.js");
 const INDEX_KEY = "notes.v2.index";
 const docKey = (id) => `notes.v2.doc.${id}`;
 
-// chrome.storage.local のフェイク。呼び出しを記録する。
+// Fake for chrome.storage.local. Records calls.
 function fakeArea(initial = {}) {
   const data = { ...structuredClone(initial) };
   const calls = { get: [], set: [], remove: [] };
@@ -41,7 +41,7 @@ function setup(t, area) {
   t.after(() => { globalThis.chrome = prev; });
   t.mock.method(console, "warn", () => {});
   t.mock.method(console, "error", () => {});
-  // ストアは「前回の文字列」を内部に持つので、テストごとに読み込み直す
+  // The store keeps the previous strings internally, so reload it for each test
   delete require.cache[require.resolve(STORE_PATH)];
   return require(STORE_PATH);
 }
@@ -137,7 +137,7 @@ test("load reads the index and every document with a single get", async (t) => {
   const result = await store.load();
   assert.equal(area.calls.get.length, 1);
   assert.deepEqual(result, { ok: true, value: state });
-  // 読み込んだ直後は、何も変えなければ書かない
+  // Right after loading, nothing is written if nothing changed
   area.calls.set.length = 0;
   assert.deepEqual(await store.save(result.value), { ok: true, value: { written: 0 } });
   assert.equal(area.calls.set.length, 0);
@@ -253,14 +253,14 @@ test("a key written by this save is not removed by a pending removal", async (t)
   const state = makeState(2);
   await store.save(state);
 
-  // doc-1 を消すが、remove に失敗して pendingRemovals に残る
+  // Delete doc-1, but remove fails and it stays in pendingRemovals
   const removed = state.documents.splice(1, 1)[0];
   const realRemove = area.remove;
   area.remove = async () => { throw new Error("IO error"); };
   assert.equal((await store.save(state)).ok, true);
   area.remove = realRemove;
 
-  // 同じ id のドキュメントが戻ってきた（別タブの保存・元に戻すなど）
+  // A document with the same id came back (saved from another tab, undo, etc.)
   state.documents.push(removed);
   assert.equal((await store.save(state)).ok, true);
   assert.equal(docKey("doc-1") in area.data, true);

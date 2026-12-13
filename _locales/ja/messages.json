@@ -1,6 +1,6 @@
 {
   "extDescription": {
-    "message": "YAML で書くシンプルなノート。アイコンでサイドパネルに開き、タブでも開ける。構文チェックと手元のフォルダへの保存に対応。"
+    "message": "Claude が読み書きできるノートを、ブラウザのサイドパネルに。調べながら横で書き、Claude Code から MCP で読み書きできます。ノートは手元にだけ保存します。"
   },
   "openInSidePanel": {
     "message": "Sympl をサイドパネルで開く"

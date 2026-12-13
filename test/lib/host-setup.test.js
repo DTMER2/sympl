@@ -19,7 +19,7 @@ test("setupCommand: 手元で読み込んだ版には自分の ID を付ける",
 
 const HOST_SETUP = path.join(__dirname, "../../mcp/lib/setup/chrome.js");
 
-// lactam6/sympl には mcp/ がないので、開発リポジトリでだけ確かめる
+// lactam6/sympl has no mcp/, so check this only in the dev repository
 test("KNOWN_IDS は sympl-host setup の既定の ID と同じ", { skip: !fs.existsSync(HOST_SETUP) }, () => {
   const source = fs.readFileSync(HOST_SETUP, "utf8");
   const ids = [...source.matchAll(/_EXTENSION_ID = "([a-p]{32})"/g)].map((m) => m[1]);

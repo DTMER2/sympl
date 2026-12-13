@@ -22,7 +22,7 @@ const {
 
 /* ---------- Fakes ---------- */
 
-// IndexedDB の open / transaction / put / get だけを Map で置き換える
+// Replace only IndexedDB's open / transaction / put / get with a Map
 function fakeIndexedDB({ failOpen = false, abortRead = false } = {}) {
   const rows = new Map();
   const opened = { count: 0 };
@@ -203,7 +203,7 @@ test("imageWidthEdit replaces the reference with the new width", () => {
     text: "yaml-image://img-a?w=120",
   });
   assert.equal(imageWidthEdit("# yaml-image://img-b?w=300", "img-a", 300), null);
-  // id は正規表現として扱わない
+  // The id is not treated as a regular expression
   assert.equal(imageWidthEdit("# yaml-image://imgxa", "img.a", 300), null);
 });
 

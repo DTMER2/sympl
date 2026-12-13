@@ -44,7 +44,7 @@ test("quoted keys may contain ': '", () => {
 });
 
 test("a dash that starts a key is not a list marker", () => {
-  assert.equal(hangingIndent("-5度: 低温"), 6); // "-5" 2 + 度 2 + ": " 2
+  assert.equal(hangingIndent("-5度: 低温"), 6); // "-5" is 2, 度 is 2, ": " is 2
 });
 
 test("full-width width follows the font ratio", () => {

@@ -13,8 +13,8 @@
  * open. Deciding on a match (Enter in the box or on a result, a click on a
  * result) jumps there and closes the panel. Esc, ⌘F, an outside click, or its
  * button also closes it. ↓ in the search box focuses the selected result (or
- the first); ↑ goes back from the results to the tab of results, then to the
- box. While focus is in the box, the list shows no selection frame. While
+ * the first); ↑ goes back from the results to the tab of results, then to the
+ * box. While focus is in the box, the list shows no selection frame. While
  * choosing from the box (data-browsing on the form, no text cursor shown),
  * ← → change the tab of results and jump to its first match. Typing,
  * Backspace, a click in the box or leaving it goes back to the text.
@@ -23,6 +23,15 @@
  * The result panel overlays the editor without changing its scroll position.
  * A jump made while the panel is open puts the match line right below the
  * panel, and it stays there when the panel closes.
+ *
+ * The list scrolls through every match of the tab, but only the rows in and
+ * near view exist (a virtual list): a one-letter query can match thousands of
+ * times. Each row's height follows from how many preview lines it shows
+ * (1 to 3), measured once per drawn list, so the list has its full height and
+ * any row's place is known without building the rows before it. Rows are
+ * positioned absolutely at those places. When a built row's height stops
+ * matching (the text size changed), the heights are measured again. The chosen row and the focused one
+ * are kept while they are out of view, so focus and the frame stay on them.
  *
  * NT.tabSearch.create(deps) returns { setOpen, refresh, renderHighlights,
  * attachEditor, bindEvents, handleFindShortcut }.
@@ -37,7 +46,7 @@
 
   const NT = (root.NT = root.NT || {});
   const logic = NT.tabSearch;
-  // 押しただけでは文字の入力に戻さないキー
+  // Keys that, pressed alone, do not return the box to typing
   const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Enter", "Escape", "ArrowUp", "ArrowDown", "Tab"]);
 
   function create(deps) {
@@ -72,7 +81,14 @@
     const tabHighlightResize = new ResizeObserver(updateTabHighlight);
     let framedResult = null;
     const resultFrameResize = new ResizeObserver(updateResultFrame);
-    // ↑↓ で結果を選んでいる（← → で結果のタブを替える）
+    // Re-placing rows inside the observer's callback would resize rows it watches
+    // in the same pass (a "ResizeObserver loop" error), so it waits a frame
+    let resultHeightsFrame;
+    const resultRowResize = new ResizeObserver(() => {
+      cancelAnimationFrame(resultHeightsFrame);
+      resultHeightsFrame = requestAnimationFrame(checkResultHeights);
+    });
+    // Choosing results with ↑↓ (← → change the tab of results)
     let browsing = false;
 
     function setBrowsing(on) {
@@ -87,10 +103,6 @@
         "aria-label", open ? t("search.close") : t("search.toggle")
       );
       els.toggleTabSearch.title = els.toggleTabSearch.getAttribute("aria-label");
-      // 開いている間は虫眼鏡を × にして、押すと閉じることを見せる
-      els.toggleTabSearch
-        .querySelector("use")
-        ?.setAttribute("href", open ? "#i-close" : "#i-search");
       els.tabSearch.inert = !open;
       els.docTitle.inert = open;
       if (!resumeResultNavigation) {
@@ -200,17 +212,16 @@
           slideResultLists(direction ?? Math.sign(tabIndex - previous.tabIndex), duration, style);
         }
         if (!switchingTabs) trackResultFrame(null);
-        const fragment = document.createDocumentFragment();
-        for (let index = group.start; index < group.end; index++) {
-          fragment.append(buildTabSearchResult(tabSearchMatches[index], index));
-        }
-        els.tabSearchResults.replaceChildren(fragment);
+        resultRowResize.disconnect();
+        els.tabSearchResults.replaceChildren();
         els.tabSearchResults.scrollTo({ top: 0, behavior: "instant" });
-        tabSearchRenderedResults = { snapshot: tabSearchSnapshot, tabIndex };
+        tabSearchRenderedResults = layoutResults(group, tabIndex);
       }
+      renderVisibleResults();
 
       let currentResult = null;
-      for (const button of els.tabSearchResults.querySelectorAll("button")) {
+      for (const row of tabSearchRenderedResults.rows.values()) {
+        const button = row.firstChild;
         button.disabled = !deps.getEditor();
         if (Number(button.dataset.resultIndex) === tabSearchIndex) {
           button.setAttribute("aria-current", "true");
@@ -219,8 +230,135 @@
           button.removeAttribute("aria-current");
         }
       }
-      // 検索欄にフォーカスがある間は、一覧の枠を出さない
+      // No frame in the list while focus is in the search box
       trackResultFrame(document.activeElement === els.tabSearchInput ? null : currentResult);
+    }
+
+    // Where every row of the shown tab of results goes. Rows of the same number
+    // of preview lines have the same height, so one row of each kind is measured
+    function layoutResults(group, tabIndex) {
+      const spacer = document.createElement("li");
+      spacer.className = "tab-search-results-spacer";
+      spacer.setAttribute("aria-hidden", "true");
+      els.tabSearchResults.append(spacer);
+      const rendered = { snapshot: tabSearchSnapshot, tabIndex, group, spacer, rows: new Map() };
+      measureResults(rendered);
+      return rendered;
+    }
+
+    // Measure one row of each preview line count and work out every row's top
+    // (rendered.tops), the space between rows and the list's top padding
+    function measureResults(rendered) {
+      const list = els.tabSearchResults;
+      const style = getComputedStyle(list);
+      const { group } = rendered;
+      const gap = parseFloat(style.rowGap) || 0;
+      const count = group.end - group.start;
+      const heights = new Map();
+      const tops = new Float64Array(count + 1);
+      for (let k = 0; k < count; k++) {
+        const match = tabSearchMatches[group.start + k];
+        const lines = previewLineCount(match);
+        if (!heights.has(lines)) {
+          const sample = buildTabSearchResult(match, group.start + k);
+          list.append(sample);
+          heights.set(lines, sample.offsetHeight);
+          sample.remove();
+        }
+        tops[k + 1] = tops[k] + heights.get(lines) + gap;
+      }
+      rendered.spacer.style.height = `${Math.max(0, tops[count] - gap)}px`;
+      rendered.tops = tops;
+      rendered.gap = gap;
+      rendered.padding = parseFloat(style.paddingTop) || 0;
+    }
+
+    // A built row whose height no longer matches its place (the text size
+    // changed): measure again and move the rows, keeping the first row in view
+    // where it was
+    function checkResultHeights() {
+      const rendered = tabSearchRenderedResults;
+      if (!rendered) return;
+      const { group, rows } = rendered;
+      const changed = [...rows].some(([index, row]) => {
+        const k = index - group.start;
+        const expected = rendered.tops[k + 1] - rendered.tops[k] - rendered.gap;
+        return row.offsetHeight && Math.abs(row.offsetHeight - expected) > 0.5;
+      });
+      if (!changed) return;
+      const list = els.tabSearchResults;
+      const anchor = rowAt(rendered.tops, list.scrollTop - rendered.padding);
+      const within = list.scrollTop - rendered.padding - rendered.tops[anchor];
+      measureResults(rendered);
+      for (const [index, row] of rows) {
+        row.style.top = `${rendered.padding + rendered.tops[index - group.start]}px`;
+      }
+      list.scrollTo({ top: rendered.padding + rendered.tops[anchor] + within, behavior: "instant" });
+      renderVisibleResults();
+      updateResultFrame();
+    }
+
+    // Build the rows in view and a screen above and below, plus the chosen and
+    // the focused row; remove the rest
+    function renderVisibleResults() {
+      const rendered = tabSearchRenderedResults;
+      if (!rendered) return;
+      const list = els.tabSearchResults;
+      const { group, tops, rows } = rendered;
+      const view = list.clientHeight;
+      const top = list.scrollTop - rendered.padding;
+      const first = Math.max(0, rowAt(tops, top - view));
+      const last = Math.min(group.end - group.start - 1, rowAt(tops, top + view * 2));
+      const keep = new Set();
+      for (let k = first; k <= last; k++) keep.add(group.start + k);
+      if (tabSearchIndex >= group.start && tabSearchIndex < group.end) keep.add(tabSearchIndex);
+      const focused = list.contains(document.activeElement)
+        ? Number(document.activeElement.dataset?.resultIndex)
+        : NaN;
+      if (rows.has(focused)) keep.add(focused);
+
+      for (const [index, row] of rows) {
+        if (keep.has(index)) continue;
+        resultRowResize.unobserve(row);
+        row.remove();
+        rows.delete(index);
+      }
+      const added = [...keep].filter((index) => !rows.has(index)).sort((a, b) => a - b);
+      if (!added.length) return;
+      // Insert in list order (rows are not moved, so a focused row keeps focus)
+      const built = [...rows.keys()].sort((a, b) => a - b);
+      let next = 0;
+      const total = String(group.end - group.start);
+      for (const index of added) {
+        while (next < built.length && built[next] < index) next++;
+        const row = buildTabSearchResult(tabSearchMatches[index], index);
+        const k = index - group.start;
+        row.style.top = `${rendered.padding + tops[k]}px`;
+        row.setAttribute("aria-setsize", total);
+        row.setAttribute("aria-posinset", String(k + 1));
+        row.firstChild.disabled = !deps.getEditor();
+        if (index === tabSearchIndex) row.firstChild.setAttribute("aria-current", "true");
+        list.insertBefore(row, next < built.length ? rows.get(built[next]) : rendered.spacer);
+        rows.set(index, row);
+        resultRowResize.observe(row);
+      }
+    }
+
+    // The row (0-based within the tab of results) at height y, clamped to the rows
+    function rowAt(tops, y) {
+      let low = 0;
+      let high = tops.length - 2;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (tops[middle] <= y) low = middle;
+        else high = middle - 1;
+      }
+      return low;
+    }
+
+    // How many lines the row's preview shows: the match line and up to one on each side
+    function previewLineCount(match) {
+      return Math.min(match.tab.lines.length, match.line + 1) - Math.max(0, match.line - 2);
     }
 
     function trackResultFrame(button) {
@@ -238,28 +376,36 @@
       resultFrameResize.observe(results);
     }
 
+    // The positioned box of a result: its row in the list
+    function resultBox(button) {
+      return button.parentElement;
+    }
+
     function updateResultFrame() {
       if (!resultScrollFrame && framedResult?.offsetHeight) {
-        const top = framedResult.offsetTop - els.tabSearchResults.scrollTop;
-        setResultFrameGeometry(top, framedResult.offsetHeight);
+        const box = resultBox(framedResult);
+        const top = box.offsetTop - els.tabSearchResults.scrollTop;
+        setResultFrameGeometry(top, box.offsetHeight);
       }
     }
 
     function setResultFrameGeometry(top, height) {
       const frame = els.tabSearchResultPane.style;
+      const box = resultBox(framedResult);
       frame.setProperty("--result-frame-top", `${top}px`);
       frame.setProperty("--result-frame-height", `${height}px`);
-      frame.setProperty("--result-frame-left", `${framedResult.offsetLeft}px`);
-      frame.setProperty("--result-frame-width", `${framedResult.offsetWidth}px`);
+      frame.setProperty("--result-frame-left", `${box.offsetLeft}px`);
+      frame.setProperty("--result-frame-width", `${box.offsetWidth}px`);
     }
 
     function moveResultFrame(animate) {
       if (!framedResult?.offsetHeight) return;
       const results = els.tabSearchResults;
+      const box = resultBox(framedResult);
       const style = getComputedStyle(els.tabSearchResultPane);
       const duration = parseFloat(style.getPropertyValue("--md-sys-motion-duration-short4"));
-      const top = framedResult.offsetTop;
-      const height = framedResult.offsetHeight;
+      const top = box.offsetTop;
+      const height = box.offsetHeight;
       const viewportHeight = results.clientHeight;
       const center = top + (height - viewportHeight) / 2;
       const targetScroll = Math.max(0, Math.min(center, results.scrollHeight - viewportHeight));
@@ -284,7 +430,7 @@
         const time = Math.max(0, Math.min(1, (now - start) / duration));
         update(1 - (1 - time) ** 3);
         resultScrollFrame = time < 1 ? requestAnimationFrame(tick) : undefined;
-        if (time === 1 && (framedResult.offsetTop !== top || framedResult.offsetHeight !== height ||
+        if (time === 1 && (box.offsetTop !== top || box.offsetHeight !== height ||
             results.clientHeight !== viewportHeight)) {
           updateResultFrame();
         }
@@ -399,7 +545,8 @@
       button.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
     }
 
-    // 結果のタブを 1 つ替え、そのタブの最初の一致へ飛ぶ。結果行にフォーカスがある間は選択だけ移す
+    // Move to the next tab of results and jump to its first match. With focus on
+    // a result row, focus moves to that match's row
     function stepTabSearchResultTab(direction, { focusResultRow }) {
       const groups = tabSearchSnapshot?.groups ?? [];
       if (groups.length < 2) return false;
@@ -473,8 +620,8 @@
       tabSearchDecorations.set(decorations);
     }
 
-    // 一致へ飛び、一覧は開いたままにする（Enter・結果のクリック）。
-    // 検索欄にいれば結果を選んでいる状態に入り、続けて ← → や ↑↓ が使える
+    // Jump to a match and keep the list open. From the search box this starts
+    // choosing results, so ← → work next
     function browseTo(index) {
       selectTabSearchMatch(index, { keepPanelOpen: true });
       if (tabSearchPanelOpen && tabSearchIndex >= 0 && document.activeElement === els.tabSearchInput) {
@@ -482,7 +629,7 @@
       }
     }
 
-    // 結果の行を選ぶ。背後のエディタもその一致へ動かし、一覧は開いたまま
+    // Choose a result row. The editor behind moves to that match; the list stays open
     function focusResult(index) {
       if (deps.getEditor()) {
         selectTabSearchMatch(index, { keepPanelOpen: true, keepFocus: true });
@@ -495,8 +642,9 @@
       result?.focus({ preventScroll: true });
     }
 
-    // result: フォーカスのある結果の行。行の外（検索欄・結果のタブ）からは、選択中の
-    // 結果（このタブに無ければ最初の結果）へ入る。先頭の行で ↑ なら結果のタブへ
+    // result: the focused result row. From outside the rows (the box, the tab of
+    // results) go to the chosen result, or the tab's first one. ↑ on the first
+    // row goes to the tab of results
     function moveResultFocus(direction, result) {
       if (!deps.getEditor()) return;
       if (!result && !tabSearchPanelOpen) setTabSearchPanelOpen(true);
@@ -515,35 +663,35 @@
       }
     }
 
-    // decide: 検索欄の Enter。一致へ飛んで一覧を閉じる（決定）
+    // decide: Enter in the search box. Jump to the match and close the list
     function stepBrowse(direction, { decide = false } = {}) {
       if (!deps.getEditor()) return;
       refreshTabSearch();
       const total = tabSearchMatches.length;
       if (!total) return;
       const index = logic.stepIndex(tabSearchIndex, total, direction);
-      // Enter と前後のボタンは、閉じた一覧を開かない
+      // Enter and the previous / next buttons do not open a closed list
       if (tabSearchPanelOpen && !decide) browseTo(index);
       else selectTabSearchMatch(index);
     }
 
-    // keepPanelOpen: 一覧を開いたままにする（閉じれば決定）。
-    // keepFocus: 結果の行のフォーカスを動かさない（一覧の中で選んでいるとき）
+    // keepPanelOpen: keep the list open (closing it means the match is decided).
+    // keepFocus: leave focus on the result row (choosing inside the list)
     function selectTabSearchMatch(index, { keepPanelOpen = false, keepFocus = false } = {}) {
       const match = tabSearchMatches[index];
       const editor = deps.getEditor();
       if (!editor || !match) return;
-      // 一覧を閉じる前の高さ。閉じても一致は一覧のすぐ下だった位置に残す
+      // The height covered before the list closes. The match stays where the list's bottom was
       const covered = coveredHeight();
       const { tabId } = match;
-      // 選択を動かす前に決める。先に動かすとカーソルの監視が選択外れと見て
-      // 一覧の枠を一度外し、枠が行間を移動しなくなる
+      // Set these before moving the selection. Otherwise the cursor watch sees the
+      // match lost, drops the frame, and the frame no longer slides between rows
       tabSearchIndex = index;
       tabSearchResultTabId = tabId;
       if (deps.getActiveTab()?.id !== tabId) deps.setActiveTab(tabId, { focus: false });
       const range = tabSearchRange(match);
       editor.setSelection(range);
-      // 別のタブへ切り替えたときは、モデルの差し替えでカーソルの監視が外していることがある
+      // Switching tabs swaps the model, and the cursor watch may have cleared them
       tabSearchIndex = index;
       tabSearchResultTabId = tabId;
       resumeResultNavigation = true;
@@ -554,7 +702,7 @@
       revealBelowPanel(range, covered);
     }
 
-    // 一覧がエディタの上端から隠している高さ（一覧を閉じていれば 0）
+    // The height of the editor's top hidden by the list (0 when the list is closed)
     function coveredHeight() {
       const editor = deps.getEditor();
       if (!editor || els.tabSearchPanel.hidden || els.tabSearch.inert) return 0;
@@ -563,9 +711,10 @@
       return Math.max(0, Math.round(els.tabSearchPanel.getBoundingClientRect().bottom - top));
     }
 
-    // 一致の行を、一覧のすぐ下に出す（covered: 一覧が隠している高さ）。一覧を開いて
-    // いなければ中ほどに出す。ファイルの先頭近くで一覧の下まで下げられない行は、
-    // 本文の上に空白を足さず、スクロールを先頭にとどめる
+    // Show the match line right below the list (covered: the height the list
+    // hides), or in the middle when the list is closed. A line near the top that
+    // cannot go below the list leaves the scroll at the top; no space is added
+    // above the text
     function revealBelowPanel(range, covered = coveredHeight()) {
       const editor = deps.getEditor();
       const { height } = editor.getLayoutInfo();
@@ -574,7 +723,7 @@
         editor.revealRangeInCenter(range);
         return;
       }
-      // 横方向（長い行）は Monaco に任せ、縦だけ一覧の下に合わせる
+      // Leave horizontal reveal (long lines) to Monaco; only align vertically below the list
       editor.revealRangeInCenterIfOutsideViewport(range, 1);
       const lineTop = editor.getTopForLineNumber(range.startLineNumber);
       editor.setScrollTop(Math.max(0, lineTop - covered));
@@ -600,7 +749,7 @@
       return true;
     }
 
-    // エディタができたあとに呼ぶ。強調の入れ物と、カーソル移動の監視をつなぐ
+    // Called once the editor exists. Connects the highlights and the cursor watch
     function attachEditor() {
       const editor = deps.getEditor();
       tabSearchDecorations = editor.createDecorationsCollection();
@@ -637,7 +786,7 @@
       els.tabSearchInput.addEventListener("click", () => {
         if (!tabSearchPanelOpen) setTabSearchPanelOpen(true);
       });
-      // 検索欄をクリックした・日本語入力を始めた・欄を離れたら、文字の入力に戻る
+      // A click in the box, starting IME composition or leaving the box returns to typing
       els.tabSearchInput.addEventListener("pointerdown", () => setBrowsing(false));
       els.tabSearchInput.addEventListener("compositionstart", () => setBrowsing(false));
       els.tabSearchInput.addEventListener("blur", () => setBrowsing(false));
@@ -678,14 +827,14 @@
         const direction = event.key === "ArrowLeft" || event.key === "Home" ? -1 : 1;
         selectTabSearchResultTab(positions[event.key], { focus: true, direction });
       });
-      // 結果のクリック・Enter は決定。一致へ飛んで一覧を閉じる
+      // A click or Enter on a result decides: jump to the match and close the list
       els.tabSearchResults.addEventListener("click", (event) => {
         const target = event.target;
         if (!(target instanceof Element)) return;
         const result = target.closest("button[data-result-index]");
         if (result) selectTabSearchMatch(Number(result.dataset.resultIndex));
       });
-      // 検索欄に移れば一覧の枠を消し、一覧やタブに戻れば選択中の結果に出す
+      // Focus in the box hides the frame; back in the list or tabs, it frames the chosen result
       els.tabSearch.addEventListener("focusin", (event) => {
         if (els.tabSearchPanel.hidden) return;
         trackResultFrame(event.target === els.tabSearchInput
@@ -694,7 +843,10 @@
       });
       els.tabSearchResults.addEventListener("wheel", stopResultScroll, { passive: true });
       els.tabSearchResults.addEventListener("pointerdown", stopResultScroll);
-      els.tabSearchResults.addEventListener("scroll", updateResultFrame, { passive: true });
+      els.tabSearchResults.addEventListener("scroll", () => {
+        renderVisibleResults();
+        updateResultFrame();
+      }, { passive: true });
       els.tabSearch.addEventListener("keydown", (event) => {
         if (deps.isImeKey(event)) return;
         const onInput = event.target === els.tabSearchInput;
@@ -709,7 +861,7 @@
           event.preventDefault();
           stepBrowse(event.shiftKey ? -1 : 1, { decide: true });
         } else if (event.key === "ArrowUp" && onResultTab && plain) {
-          // 結果 → 結果のタブ → 検索欄の順に上がる
+          // Up goes results → tab of results → search box
           event.preventDefault();
           setBrowsing(false);
           els.tabSearchInput.focus({ preventScroll: true });
@@ -725,18 +877,18 @@
           plain &&
           ((browsing && onInput) || onResult)
         ) {
-          // 結果を選んでいるあいだ（と、結果の行にいるとき）は、← → で結果のタブを替える
+          // While choosing results (or on a result row), ← → change the tab of results
           event.preventDefault();
           stepTabSearchResultTab(event.key === "ArrowRight" ? 1 : -1, { focusResultRow: Boolean(onResult) });
         } else if (browsing && onInput && !MODIFIER_KEYS.has(event.key)) {
-          // 文字・Backspace・Shift+← などは、文字の入力に戻してそのまま効かせる
+          // Letters, Backspace, Shift+← and so on return to typing and take effect
           setBrowsing(false);
         }
       });
     }
 
-    // ⌘F / Ctrl+F は Monaco の検索ではなく、ヘッダーのタブ検索を開く。
-    // 検索の中で押したら閉じてエディタに戻る
+    // ⌘F / Ctrl+F opens the header's tab search instead of Monaco's find.
+    // Pressed inside the search, it closes it and returns to the editor
     function handleFindShortcut(event) {
       if (event.defaultPrevented || event.isComposing) return;
       if (NT.ui.modifiers(event) !== "Mod") return;

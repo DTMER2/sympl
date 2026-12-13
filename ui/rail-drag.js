@@ -1,44 +1,44 @@
 /*
- * ドロワーのタブを、ドラッグで並べ替えて別のドキュメントへも移す。
- * 複数選択（Shift+クリックで範囲、⌘/Ctrl+クリックで 1 つずつ、Space /
- * Shift+Space）したタブは、まとめて運ぶ。ドキュメントの並びは変えない
- * （更新が新しい順のまま）。
+ * Reorder tabs in the drawer by dragging, and move them into another document.
+ * Tabs selected together (Shift+click for a range, ⌘/Ctrl+click one by one,
+ * Space / Shift+Space) are carried as a group. The document order does not
+ * change (still latest update first).
  *
- * - 掴んだ行の複製がポインターに付いて動き、落とす位置には空きが開く
- *   （ほかの行は動きで詰める）。
- * - 一覧の上端・下端から 48px（短い一覧では高さの 1/3）に入ると、端に近い
- *   ほど速く自動でスクロールする。
- * - 開いているドキュメントのタブの一覧の上で離すと移す。それ以外の場所で
- *   離す、Escape、ポインターを失う（ウィンドウを離れたなど）と元に戻す。
- * - 選択は描き直しをまたいで残り、消えたタブの分だけ外れる。
- * - マウスとペンだけ。タッチは一覧のスクロールに使う。
+ * - A copy of the grabbed row follows the pointer, and a gap opens where it
+ *   would drop (other rows close up with motion).
+ * - Within 48px of the list's top or bottom edge (a third of the height for a
+ *   short list), it scrolls automatically, faster the closer to the edge.
+ * - Releasing over the tab list of the open document moves them there.
+ *   Releasing anywhere else, Escape, or losing the pointer (leaving the
+ *   window and so on) puts everything back.
+ * - The selection survives redraws and loses only the tabs that are gone.
+ * - Mouse and pen only. Touch scrolls the list.
  *
- * 動かす判断（どこへ入れるか、空になったドキュメント）は lib/tab-move.js、
- * 状態の書き換えと保存は editor.js（deps.moveTabs）が持つ。
+ * lib/tab-move.js decides the moves (where they go, emptied documents), and
+ * editor.js (deps.moveTabs) rewrites and saves the state.
  *
- * Classic script, after lib/tab-move.js.
+ * Classic script, after lib/tab-move.js and lib/edge-scroll.js.
  * NT.railDrag.create({ list, isBlocked, moveTabs }) returns
  *   { decorate(item, button, tabId), handleClick(event, tabId), handleKeydown(event, tabId),
  *     prune(aliveIds), clear(), cancel(), bindEvents() }
- *   list: ドロワーの一覧（.doc-list）。中のタブ行は
- *     li.doc-tab-item[data-tab-id] > button.doc-tab-row、
- *     その親は ul.doc-children（.doc-item[data-rail-doc-id] の中）
- *   isBlocked(): 編集できないとき true（別の画面で編集中、保存を止めている）
- *   moveTabs(tabIds, docId, beforeTabId): 移して描き直す。最初の行の
- *     focus は呼び出し側
+ *   list: the drawer's list (.doc-list). Its tab rows are
+ *     li.doc-tab-item[data-tab-id] > button.doc-tab-row,
+ *     inside ul.doc-children (in .doc-item[data-rail-doc-id])
+ *   isBlocked(): true when editing is not possible (another screen is editing, saving is stopped)
+ *   moveTabs(tabIds, docId, beforeTabId): move and redraw. Focus of the
+ *     first row is the caller's job
  */
 (function (root) {
   "use strict";
 
   const NT = (root.NT = root.NT || {});
-  const DRAG_THRESHOLD = 6;
-  const EDGE = 48;
-  const SCROLL_SPEED = 0.8; // px / ms（いちばん端）
+  const { DRAG_THRESHOLD, EDGE, pressure } = NT.edgeScroll;
+  const SCROLL_SPEED = 0.8; // px / ms (at the very edge)
 
-  function create({ list, isBlocked, moveTabs }) {
+  function create({ list, isBlocked, moveTabs, reportError }) {
     const selection = new Set();
     let anchor = null;
-    let pointer = null; // 押したところ（まだドラッグになっていない）
+    let pointer = null; // the pressed point (not a drag yet)
     let drag = null;
     let suppressClick = false;
     let scrollFrame = 0;
@@ -59,7 +59,7 @@
         .filter((item) => !item.closest(".doc-branch")?.inert)
         .map((item) => item.dataset.tabId);
 
-    /* ---------- 選択 ---------- */
+    /* ---------- selection ---------- */
 
     function decorate(item, button, tabId) {
       const selected = selection.has(tabId);
@@ -105,7 +105,7 @@
       applySelection();
     }
 
-    /** タブ行のクリック。選択の操作なら true（呼び出し側はタブを開かない）。 */
+    /** A click on a tab row. True when it was a selection action (the caller does not open the tab). */
     function handleClick(event, tabId) {
       const additive = event.metaKey || event.ctrlKey;
       if (event.shiftKey) {
@@ -116,7 +116,7 @@
         toggle(tabId);
         return true;
       }
-      // 開いたタブを、次の Shift+クリックの起点にする
+      // Make the opened tab the anchor of the next Shift+click
       clear();
       anchor = tabId;
       return false;
@@ -129,7 +129,7 @@
       else toggle(tabId);
     }
 
-    /* ---------- 行を動かす見た目（FLIP） ---------- */
+    /* ---------- look of rows moving (FLIP) ---------- */
 
     function animateRows(update) {
       const { duration, easing } = motion();
@@ -149,7 +149,7 @@
       }
     }
 
-    /* ---------- ドラッグ ---------- */
+    /* ---------- drag ---------- */
 
     function handlePointerDown(event) {
       if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch" || isBlocked()) return;
@@ -199,8 +199,8 @@
       try {
         list.setPointerCapture(event.pointerId);
       } catch (error) {
-        // キャプチャできなくても、document で受けているので続けられる
-        NT.reportError?.(error, { boundary: "editor.rail", level: "debug" });
+        // Even without capture, the events are taken on document, so continue
+        reportError(error, { boundary: "editor.rail", level: "debug" });
       }
       document.body.classList.add("rail-tab-dragging");
       suppressClick = true;
@@ -233,7 +233,7 @@
       drag.ghost.style.top = `${clientY - drag.grabY}px`;
     }
 
-    // ポインターの下の、開いているドキュメントのタブの一覧と、入れる位置
+    // The tab list of the open document under the pointer, and the insert position
     function destinationAt({ x, y }) {
       const target = document.elementFromPoint(x, y);
       const children = target?.closest?.(".doc-children");
@@ -244,14 +244,14 @@
       const rows = [...children.querySelectorAll(".doc-tab-item[data-tab-id]")].filter(
         (row) => !drag.moving.has(row.dataset.tabId)
       );
-      // 動いている途中の行でも、動き終わった位置で決める
+      // Decide by the final position, even while rows are still moving
       const before = rows.find((row) => y < top + row.offsetTop + row.offsetHeight / 2) ?? null;
       return { children, docId, before, beforeTabId: before?.dataset.tabId ?? null };
     }
 
     function updateDestination() {
       const next = destinationAt(drag.point);
-      if (!next) return; // 一覧の外では、直前の空きを残す（離したら元に戻す）
+      if (!next) return; // outside the list, keep the last gap (a release puts everything back)
       const previous = drag.destination;
       if (previous?.children === next.children && previous.before === next.before) return;
       animateRows(() => {
@@ -272,15 +272,14 @@
       }
       const edge = Math.min(EDGE, height / 3);
       if (edge <= 0) return;
-      const pressure =
-        Math.max(0, (point.y - (bottom - edge)) / edge) - Math.max(0, (top + edge - point.y) / edge);
-      if (!pressure) {
+      const strength = pressure(point.y, top, bottom, edge);
+      if (!strength) {
         drag.scrollTime = null;
         return;
       }
       const elapsed = Math.min(32, time - (drag.scrollTime ?? time - 16));
       const previous = list.scrollTop;
-      list.scrollTop += Math.sign(pressure) * Math.max(1, Math.abs(pressure) * elapsed * SCROLL_SPEED);
+      list.scrollTop += Math.sign(strength) * Math.max(1, Math.abs(strength) * elapsed * SCROLL_SPEED);
       if (list.scrollTop === previous) {
         drag.scrollTime = null;
         return;
@@ -299,7 +298,7 @@
       moveGhost(event);
       const destination = isBlocked() ? null : destinationAt({ x: event.clientX, y: event.clientY });
       const { ids, ghost } = drag;
-      drag.ghost = null; // 落としたあと、移った行まで戻す動きに使う
+      drag.ghost = null; // after the drop, used for the motion back to the moved row
       end();
       if (destination) {
         clear();
@@ -308,7 +307,7 @@
       returnGhost(ghost, ids[0]);
     }
 
-    // 掴んでいた行の複製を、行の今の位置まで動かして消す
+    // Move the copy of the grabbed row to the row's current position, then remove it
     function returnGhost(ghost, tabId) {
       const item = list.querySelector(`.doc-tab-item[data-tab-id="${CSS.escape(tabId)}"]`);
       const { duration } = motion();
@@ -334,7 +333,7 @@
       animation.finished.then(finish, finish);
     }
 
-    // ドラッグを終える（空き・複製・クラスを片付ける）。並びは変えない
+    // End the drag (clean up the gap, the copy and the classes). The order is not changed
     function end() {
       cancelAnimationFrame(scrollFrame);
       scrollFrame = 0;
@@ -350,7 +349,7 @@
       document.body.classList.remove("rail-tab-dragging");
     }
 
-    /** 元の並びのまま止める（Escape・ポインターを失った・描き直し）。 */
+    /** Stop with the original order (Escape, lost pointer, redraw). */
     function cancel() {
       const dragging = Boolean(drag);
       end();
@@ -368,7 +367,7 @@
         if (drag && pointer?.id === event.pointerId) cancel();
       });
       root.addEventListener("blur", cancel);
-      // ドラッグを離したときのクリックで、行を開かない
+      // Do not open a row on the click that follows a drag release
       list.addEventListener(
         "click",
         (event) => {
@@ -379,7 +378,7 @@
         },
         true
       );
-      // 次に押したときには、前のドラッグのクリック止めを持ち越さない
+      // Do not carry the click suppression of the last drag into the next press
       document.addEventListener("pointerdown", () => {
         if (!drag) suppressClick = false;
       }, true);
@@ -393,7 +392,7 @@
             cancel();
             return;
           }
-          // 一覧の中で Escape: 選択を外す（ドロワーは閉じない）
+          // Escape inside the list: clear the selection (the drawer does not close)
           if (selection.size > 0 && list.contains(document.activeElement)) {
             event.preventDefault();
             event.stopPropagation();

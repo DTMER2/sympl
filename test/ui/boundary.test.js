@@ -80,8 +80,8 @@ test("reports, not throws, when even the fallback cannot be drawn", () => {
   assert.deepEqual(reports.map((r) => r.options.boundary), ["dialog", "dialog.fallback"]);
 });
 
-// ワークスペースのように静的な DOM（Monaco のホストなど）を持つ領域は、
-// フォールバックを専用の空きスロットに描き、領域の子は外さない
+// For a region with static DOM (such as Monaco's host), like the workspace,
+// draw the fallback into a dedicated empty slot and leave the region's children alone
 test("slotBoundary keeps #editor in the DOM when the workspace render throws", () => {
   reports.length = 0;
   const doc = createDocument();

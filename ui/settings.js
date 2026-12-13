@@ -1,12 +1,14 @@
 /*
- * 設定の画面と、設定の値の読み書き。値の形と既定は lib/settings.js。
- * 値は chrome.storage.local（lib/storage.js）に置き、変わったら開いている
- * 全部の画面（サイドパネルとタブ）に知らせが来るので、それで読み直す。
- * chrome.storage がないとき（拡張の外で開いたとき）は localStorage の
- * storage イベントで同じことをする。
+ * The settings screen and reading/writing settings values. The value shape
+ * and defaults are in lib/settings.js.
+ * Values live in chrome.storage.local (lib/storage.js), and when one changes
+ * every open screen (side panel and tabs) is told, so it reloads them then.
+ * Without chrome.storage (opened outside the extension), the localStorage
+ * storage event does the same.
  *
- * 「AI と連携する」の欄は、sympl-host につながっていなければ、ターミナルで打つ 1 行と
- * 「接続を確かめる」を出す。つながりの状態と確かめ方は editor.js が vault で渡す。
+ * The "connect with AI" section, when not connected to sympl-host, shows the
+ * one-line command to run in a terminal and "check connection". editor.js
+ * passes the connection state and how to check it as vault.
  *
  * Classic script, after lib/storage.js, lib/settings.js and lib/host-setup.js.
  * NT.settingsUi.create({ reportError, vault }) returns { get, load, open, bindEvents, refreshConnection }.
@@ -36,7 +38,7 @@
     };
     const hostSetup = NT.hostSetup;
     const extensionId = root.chrome?.runtime?.id || "";
-    // 確かめた結果。開き直すか、つながりが変わったら消して、今の状態を出す
+    // The result of a check. Cleared when reopened or when the connection changes, to show the current state
     let checkResult = null;
     let copiedTimer = null;
     let current = model.normalize(undefined);
@@ -53,7 +55,7 @@
     async function load() {
       const result = await NT.storage.get(model.KEY);
       if (!result.ok) {
-        // 読めなければ既定値で動かす
+        // Without a readable value, run on the defaults
         reportError(result.error, { boundary: "editor.settings", level: "warn" });
         return;
       }
@@ -70,7 +72,7 @@
     function render() {
       els.autoConvert.checked = current.autoConvert;
       els.halfWidthColon.checked = current.halfWidthColon;
-      // 自動変換がオフのあいだ、半角の設定は選べない（値は残す）
+      // While auto-convert is off, the half-width setting cannot be chosen (its value stays)
       els.halfWidthColon.disabled = !current.autoConvert;
       els.halfWidthRow.dataset.disabled = String(!current.autoConvert);
       for (const radio of els.enterColon.querySelectorAll("input[type=radio]")) {
@@ -87,7 +89,7 @@
       els.dialog.showModal();
     }
 
-    /* ---------- AI と連携する ---------- */
+    /* ---------- connect with AI ---------- */
 
     function connectionView() {
       if (checkResult) return checkResult;
@@ -111,7 +113,7 @@
       els.aiCommand.textContent = hostSetup.setupCommand(extensionId);
     }
 
-    /** つながりが変わったとき（editor.js の updateVaultStatus から）。 */
+    /** When the connection changed (from editor.js updateVaultStatus). */
     function refreshConnection() {
       if (checkResult?.state === "checking" || checkResult?.state === "connected") return;
       checkResult = null;
@@ -145,12 +147,12 @@
       try {
         await navigator.clipboard.writeText(els.aiCommand.textContent);
       } catch (error) {
-        // 書き込めなければ、文字を選んだ状態にして自分でコピーしてもらう
+        // If the write fails, select the text so it can be copied by hand
         reportError(error, { boundary: "editor.settings", level: "debug" });
         getSelection()?.selectAllChildren(els.aiCommand);
         return;
       }
-      // ダイアログの上には snackbar が出ないので、ボタンの絵と名前で知らせる
+      // The snackbar does not show over a dialog, so tell it with the button's icon and label
       const use = els.aiCopy.querySelector("use");
       use?.setAttribute("href", "#i-check");
       els.aiCopy.setAttribute("aria-label", t("common.copied"));

@@ -15,7 +15,7 @@
       button.hidden = input.value === "";
     }
 
-    // 押しても入力欄からフォーカスを外さない（タブ検索は外れると結果を閉じる）
+    // Keep focus in the field when pressed (the tab search closes its results on blur)
     button.addEventListener("pointerdown", (event) => event.preventDefault());
     button.addEventListener("click", () => {
       input.value = "";

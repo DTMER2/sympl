@@ -22,12 +22,12 @@
   let count = 0;
 
   const DISK_OUTLINE = "M4 5a1 1 0 0 1 1-1h11.5L20 7.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z";
-  // バッジ: 中心 (18.5,18.5)、半径 5。本体はその外側 1.5 まで削る（同期の矢印が残る大きさ）
+  // Badge: center (18.5,18.5), radius 5. Cut the body up to 1.5 beyond it (small enough to keep the sync arrows)
   const BADGE = { cx: 18.5, cy: 18.5, r: 5, gap: 1.5 };
   const CHECK = "M16.2 18.6l1.6 1.6 3.1-3.3";
   const CROSS = "M16.9 16.9l3.2 3.2m0-3.2-3.2 3.2";
 
-  // badged: バッジがあるときは、下の矢印をバッジの手前（95°）から描き、削り残しの点を出さない
+  // badged: with a badge, draw the lower arrow from just before the badge (95°) so no cut-off dot remains
   function sync(badged) {
     return `<g class="save-icon-sync">
         <g class="save-icon-arrows">

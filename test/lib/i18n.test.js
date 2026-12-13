@@ -82,7 +82,7 @@ test("the editor's page and scripts carry no Japanese of their own outside comme
   const JAPANESE = /[぀-ヿ一-鿿！-～]/;
   const found = [];
   for (const file of files) {
-    // ui/page-notice.js と lib/runtime.js は newtab だけにあり、公開する sympl には入らない
+    // ui/page-notice.js and lib/runtime.js exist only in newtab and are not part of the published sympl
     if (!fs.existsSync(path.join(ROOT, file))) continue;
     const lines = fs.readFileSync(path.join(ROOT, file), "utf8").split("\n");
     let inBlockComment = false;
@@ -101,7 +101,7 @@ test("the editor's page and scripts carry no Japanese of their own outside comme
         code = code.slice(0, open);
       }
       code = code.replace(/(^|[^:"'`])\/\/.*$/, "$1");
-      // 画面に出ない、データとしての日本語（旧版の本文の見分けなど）は印を付けて除く
+      // Japanese that never reaches the screen and is data (such as telling old-version content apart) is marked and excluded
       if (line.includes("i18n-ignore")) return;
       if (JAPANESE.test(code)) found.push(`${file}:${index + 1}: ${line.trim()}`);
     });

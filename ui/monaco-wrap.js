@@ -26,13 +26,13 @@
   "use strict";
 
   const SAME_INDENT = 1; // Monaco's WrappingIndent.Same
-  const MIN_WRAPPED_COLUMNS = 12; // narrower than this, keep Monaco's indent
+  const MIN_WRAPPED_COLUMNS = 12; // narrower than this keeps Monaco's own indent
 
   function report(error) {
     root.NT?.reportError?.(error, { boundary: "editor.monaco-wrap", level: "debug" });
   }
 
-  /* ---------- 1. Hanging indent ---------- */
+  /* ---------- 1. hanging indent ---------- */
 
   const patchedFactories = new WeakSet();
   const hangingIndents = new WeakMap();
@@ -46,9 +46,9 @@
     return measureContext.measureText(text).width;
   }
 
-  // The editor font is proportional, so the value's start is measured in
-  // pixels (keys are bold in ui/monaco-theme.js). Monaco still needs integral
-  // columns for wrapping and virtual spaces for its position mapping.
+  // The editor font is not monospace, so measure where the value starts in
+  // pixels (keys are bold in ui/monaco-theme.js). Monaco's wrapping needs an
+  // integer column count, and position mapping needs the virtual spaces.
   function prefixIndent(line, fontInfo) {
     const prefix = root.NT.yamlWrap.valuePrefix(line);
     if (!prefix) return null;
@@ -86,8 +86,8 @@
       addRequest(lineText, injectedText) {
         texts.push(lineText);
         injected.push(injectedText);
-        // Monaco reuses the previous result when only the width changed; that
-        // result may carry our indent, so always break the line afresh
+        // Monaco reuses the previous result when only the width changed. That
+        // result may hold our indent, so wrap again every time
         inner.addRequest(lineText, injectedText, null);
       },
       finalize() {
@@ -111,8 +111,8 @@
             const first = result.breakOffsets[0];
             const firstColumn = result.breakOffsetsVisibleColumn[0];
             if (!tail) {
-              // The rest fits on one row (Monaco returns null for "no wrap").
-              // The last entries are the line's end, whatever the indent.
+              // The rest fits on one line (Monaco returns null when nothing wraps).
+              // The last value is the end of the line whatever the indent.
               results[index] = new result.constructor(
                 null,
                 null,
@@ -201,7 +201,7 @@
             const width = `${indent.width}px`;
             if (span.style.width !== width) updated.push({ span, width });
           }
-          // Keep Monaco's virtual space count for column mapping.
+          // Keep Monaco's virtual space count for column mapping; only the width changes.
           for (const { span, width } of updated) {
             span.style.display = "inline-block";
             span.style.width = width;
@@ -219,7 +219,7 @@
     for (const span of line.children) {
       const text = span.firstChild;
       if (text?.nodeType !== 3 || text !== span.lastChild) return 0;
-      // Selection whitespace is rendered as a marker followed by a ZWNJ.
+      // Selected spaces are drawn with a ZWNJ after the mark.
       const stride = text.data.endsWith("\u200c") && /^([·⸱]\u200c)+$/.test(text.data)
         ? 2 : 1;
       const count = text.length / stride;
@@ -243,7 +243,7 @@
     const original = proto.prepareRender;
     proto.prepareRender = function (visibleRangeProvider) {
       original.call(this, visibleRangeProvider);
-      // Called on every render: shift from Monaco's own width each time
+      // Called on every render: shift from Monaco's width each time
       this.__ntHiddenWidth ??= this.widthOfHiddenLineTextBefore;
       this.widthOfHiddenLineTextBefore = this.__ntHiddenWidth;
       try {
@@ -252,7 +252,7 @@
         if (!start || !end || start.lineNumber === end.lineNumber) return;
         const viewModel = this._context.viewModel;
         // Keep only the cursor's row: the textarea is drawn on that row, so
-        // the text shown in it must start and end there too
+        // make the text it shows start and end on that row too.
         const row =
           viewModel.getPrimaryCursorState?.()?.viewState?.position?.lineNumber ?? end.lineNumber;
         if (row < start.lineNumber || row > end.lineNumber) return;
@@ -326,8 +326,8 @@
   }
 
   /**
-   * Call once after monaco.editor.create. Line breaks are computed when a model
-   * is set, so the first model after patching is laid out again.
+   * Call once after monaco.editor.create. Wrapping is computed when a model
+   * is set, so relayout the first model after the swap.
    */
   function install(editor, monaco) {
     installImeFix(editor, monaco);

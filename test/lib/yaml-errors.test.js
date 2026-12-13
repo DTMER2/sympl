@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const yaml = require("../../vendor/js-yaml/js-yaml.min.js");
-const { translate } = require("../../lib/yaml-errors.js");
+const { translate, problemFrom } = require("../../lib/yaml-errors.js");
 
 function reasonOf(text) {
   try {
@@ -37,7 +37,7 @@ test("every message js-yaml can throw has a Japanese one", () => {
   const reasons = new Set(
     [...source.matchAll(/(?:throwError|[a-zA-Z_$]{1,3})\([a-z],"([a-z%A-Z][^"]{8,})"/g)].map((m) => m[1])
   );
-  reasons.delete("unacceptable kind of an object to dump "); // 書き出しのときだけ
+  reasons.delete("unacceptable kind of an object to dump "); // only when dumping
   const untranslated = [...reasons].filter((reason) => translate(reason) === reason);
   assert.deepEqual(untranslated, []);
 });
@@ -53,4 +53,81 @@ test("keeps the detail that follows a fixed prefix", () => {
 test("an unknown message is given back as it is, so nothing is lost", () => {
   assert.equal(translate("something new"), "something new");
   assert.equal(translate(""), "YAML の書き方に誤りがあります");
+});
+
+// Turn the error position into a problem clamped to the editor, 1-based
+function at(mark, line) {
+  return { lineCount: 10, lineMaxColumn: (l) => (l === line ? 20 : 99) };
+}
+
+test("problemFrom turns a js-yaml error into a 1-based position and a message", () => {
+  const problem = problemFrom(
+    { mark: { line: 2, column: 4 }, reason: "duplicated mapping key" },
+    at({ line: 2, column: 4 }, 3)
+  );
+  assert.deepEqual(problem, {
+    line: 3,
+    column: 5,
+    endColumn: 6,
+    message: translate("duplicated mapping key"),
+  });
+});
+
+test("problemFrom starts at the first column when the error has no mark", () => {
+  const problem = problemFrom(new Error("一つ目\n二つ目"), at(null, 1));
+  assert.deepEqual(problem, { line: 1, column: 1, endColumn: 2, message: "一つ目" });
+});
+
+test("problemFrom ignores marks that are not numbers", () => {
+  const problem = problemFrom({ mark: { line: NaN, column: "3" } }, at(null, 1));
+  assert.equal(problem.line, 1);
+  assert.equal(problem.column, 1);
+});
+
+test("problemFrom keeps the line inside the document", () => {
+  const asked = [];
+  const problem = problemFrom(
+    { mark: { line: 99, column: 0 } },
+    {
+      lineCount: 3,
+      lineMaxColumn: (line) => {
+        asked.push(line);
+        return 10;
+      },
+    }
+  );
+  assert.equal(problem.line, 3);
+  // Ask for the column limit on the clamped line
+  assert.deepEqual(asked, [3]);
+});
+
+test("problemFrom keeps the column inside the line", () => {
+  const problem = problemFrom(
+    { mark: { line: 0, column: 50 } },
+    { lineCount: 1, lineMaxColumn: () => 10 }
+  );
+  assert.equal(problem.column, 10);
+  assert.equal(problem.endColumn, 10);
+});
+
+test("problemFrom ends one column after the start, never past the line end", () => {
+  const beforeEnd = problemFrom(
+    { mark: { line: 0, column: 8 } },
+    { lineCount: 1, lineMaxColumn: () => 10 }
+  );
+  assert.deepEqual([beforeEnd.column, beforeEnd.endColumn], [9, 10]);
+
+  const atEnd = problemFrom(
+    { mark: { line: 0, column: 9 } },
+    { lineCount: 1, lineMaxColumn: () => 10 }
+  );
+  assert.deepEqual([atEnd.column, atEnd.endColumn], [10, 10]);
+});
+
+test("problemFrom cuts a long message at 200 characters", () => {
+  const problem = problemFrom(
+    { reason: "x".repeat(300) },
+    { lineCount: 1, lineMaxColumn: () => 10 }
+  );
+  assert.equal(problem.message.length, 200);
 });

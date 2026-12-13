@@ -1,6 +1,6 @@
 /*
  * Sympl service worker. Opening the notes (side panel from the toolbar icon,
- * "タブで開く" from its context menu or the panel) lives in
+ * "open in tab" from its context menu or the panel) lives in
  * lib/editor-launcher.js, shared with My New Tab.
  * A tab is opened on install, because a side panel needs a user gesture.
  */
